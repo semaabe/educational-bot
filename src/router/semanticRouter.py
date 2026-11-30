@@ -1,5 +1,6 @@
 from semantic_router import Route
 from semantic_router.routers import SemanticRouter as AurelioSemanticRouter
+from semantic_router.schema import RouteChoice
 from semantic_router.encoders import LocalEncoder
 import os, sys, logging, inspect 
 
@@ -27,6 +28,23 @@ PROFILE_ROUTES_MAP={
     "teaching_support":["progress_report","problem_solve_rt"],
     "mental_support":["mental_support_rt"]
 }
+
+# Route names that only the roles in ROLE_ROUTES may reach. Routes not listed
+# here (e.g. the per-collection routes built from utterances) are open to every
+# role the API admits.
+RESTRICTED_ROUTE_NAMES = frozenset(
+    name for names in PROFILE_ROUTES_MAP.values() for name in names
+)
+
+
+def is_route_allowed(route_name, role):
+    """Whether `role` may be routed to `route_name`. Unknown or missing roles get no restricted route."""
+    if route_name not in RESTRICTED_ROUTE_NAMES:
+        return True
+    return any(
+        route_name in PROFILE_ROUTES_MAP.get(profile, ())
+        for profile in ROLE_ROUTES.get(role, ())
+    )
 
 class SemanticRouter:
     def __init__(self, crud):
@@ -158,6 +176,12 @@ class SemanticRouter:
                 r.name = str(route)
                 normalized = r
             logging.info(f"Response from the route layer: {route}, original query: {request.query}")
+
+            # A route outside the caller's role is answered like no match at all,
+            # so its existence is not revealed.
+            if not is_route_allowed(normalized.name, role):
+                logging.info(f"Route '{normalized.name}' is not available to role '{role}'")
+                return RouteChoice()
 
             logging.info(f"Processed route: {normalized}")
 
