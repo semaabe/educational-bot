@@ -1,6 +1,6 @@
 # app.py
 
-import httpx, uvicorn, chromadb, time, asyncio
+import httpx, uvicorn, time, asyncio
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Body, Depends
 from fastapi.responses import JSONResponse
 from typing import Union, List, Any
@@ -13,6 +13,7 @@ import sys
 import os
 import logging
 import subprocess
+from functools import lru_cache
 
 # from router.semanticRouter import process_query
 from router.semanticRouter import create_router
@@ -23,7 +24,6 @@ from backend.modelsPydantic import (
     UserCreate, UserResponse
 )
 from services.queryLangchain import fetchGptResponse
-from services.nlpTools import TextProcessor
 from databases.chroma.crudChroma import CRUD
 from databases.chroma.modelsChroma import (
     generate_embedding, ChatHistory, GuildInfo, ChannelInfo, MemberInfoChannel, ChannelList
@@ -42,12 +42,17 @@ sys.path.append(os.path.join(os.path.dirname(__file__), 'src'))
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 
 APP_VERSION = os.getenv("APP_VERSION") or "unknown"
-try:
-    BUILD_HASH = subprocess.check_output(
-        ["git", "rev-parse", "HEAD"], text=True, stderr=subprocess.DEVNULL
-    ).strip()
-except (OSError, subprocess.CalledProcessError):
-    BUILD_HASH = "dev"
+
+
+@lru_cache(maxsize=1)
+def get_build_hash():
+    try:
+        return subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], text=True,
+            stderr=subprocess.DEVNULL, timeout=2,
+        ).strip()
+    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        return "dev"
 
 app = FastAPI()
 crud = CRUD()
@@ -116,7 +121,7 @@ async def health():
     started = time.perf_counter()
     checks = {
         "chromadb": await _run_health_check(
-            crud.client.list_collections, "ChromaDB"
+            lambda: crud.client.list_collections(), "ChromaDB"
         ),
         "postgres": await _run_health_check(_ping_postgres, "PostgreSQL"),
     }
@@ -125,7 +130,7 @@ async def health():
         "status": status,
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "version": APP_VERSION,
-        "build_hash": BUILD_HASH,
+        "build_hash": await asyncio.to_thread(get_build_hash),
         "checks": checks,
         "response_time_ms": round((time.perf_counter() - started) * 1000, 2),
     }

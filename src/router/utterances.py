@@ -109,6 +109,7 @@ async def create_utterances(query):
             utterances_path = _get_utterances_path()
             # Gather all utterances in the map
             all_utterances = await UTTERANCES.snapshot()
+            os.makedirs(os.path.dirname(utterances_path), exist_ok=True)
             with open(utterances_path, 'w', encoding='utf-8') as f:
                 json.dump(all_utterances, f, ensure_ascii=False, indent=2)
             logging.info(f"Persisted utterances to {utterances_path}")

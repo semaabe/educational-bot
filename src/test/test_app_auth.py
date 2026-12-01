@@ -5,8 +5,8 @@ backend.app actually applies them: every non-public route is closed to
 anonymous callers, and /query takes the caller's role from the token instead
 of defaulting to 'student'.
 
-Importing backend.app loads the sentence encoder, so this module is slower than
-test_auth.py. Startup events are not run, and the router is mocked.
+Importing backend.app does not load models or open databases. Startup events
+are not run, and the router is mocked.
 """
 
 import re

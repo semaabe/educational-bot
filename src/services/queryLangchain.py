@@ -125,7 +125,7 @@ async def fetchGptResponse(query, role, data=None):
 
 async def fetchLangchainResponse(query, collection_name, top_k=10):
     llm = create_llm()
-    embedding_model = OpenAIEmbeddings(model="text-embedding-ada-002", api_key= require_openai_api_key,)
+    embedding_model = OpenAIEmbeddings(model="text-embedding-ada-002", api_key=require_openai_api_key())
     # embedding_model = SentenceTransformerEmbeddings(model="all-MiniLM-L6-v2")
 
     # Initialize the ChromaDB client and retriever

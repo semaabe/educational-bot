@@ -3,6 +3,7 @@ import asyncio
 from langchain.schema import Document
 from langchain_openai import OpenAIEmbeddings
 from langchain_community.embeddings.sentence_transformer import SentenceTransformerEmbeddings
+from utlis.config import require_openai_api_key
 # Add this at the top of your file (after imports)
 import logging
 
@@ -19,7 +20,9 @@ async def generate_embedding(text, option = "openai"):
     preview = text[:100]
     logger.info("Generating embeddings (len=%d, preview=%r)", len(text), preview)
     if option == "openai":
-        embedding_model = OpenAIEmbeddings(model="text-embedding-ada-002")
+        embedding_model = OpenAIEmbeddings(
+            model="text-embedding-ada-002", api_key=require_openai_api_key()
+        )
     else:
         embedding_model = SentenceTransformerEmbeddings(model="all-MiniLM-L6-v2")
     

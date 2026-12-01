@@ -1,11 +1,8 @@
-from semantic_router import Route
-from semantic_router.routers import SemanticRouter as AurelioSemanticRouter
-from semantic_router.encoders import LocalEncoder
 import os, sys, logging, inspect 
+from threading import Lock
 
 # Adding path to ensure utils and backend are detected
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
-from utlis.config import OPENAI_API_KEY
 from utlis.prompts import PROMPTS
 from backend.modelsPydantic import QueryRequest
 from databases.chroma.modelsChroma import generate_embedding
@@ -30,15 +27,14 @@ PROFILE_ROUTES_MAP={
 
 class SemanticRouter:
     def __init__(self, crud):
-        os.environ["OPENAI_API_KEY"] = OPENAI_API_KEY
-        
         # Set up variables
         self.crud = crud
-        self.encoder = LocalEncoder()
+        self.encoder = None
         self.route_layer_cache = {} # Cache for route layers per role
         self.response_map_cache = {} # Cache for response maps per role
         self.routes = []
         self.route_layer = None
+        self._route_layer_lock = Lock()
 
         # Define all possible route responses
         self.route_responses = {
@@ -63,20 +59,27 @@ class SemanticRouter:
 
     def _init_route_layer(self):
         """Lazily initialize the underlying AurelioSemanticRouter."""
-        if self.route_layer is None:
-            if self.encoder is None:
-                self.encoder = LocalEncoder()
-            self.route_layer = AurelioSemanticRouter(encoder=self.encoder, routes=list(self.routes), auto_sync="local")
-            if hasattr(self.route_layer, "sync"):
-                try:
-                    self.route_layer.sync("local")
-                except Exception as e:
-                    logging.error(f"Semantic Router Layer Startup Error: {e}")
-                    raise RuntimeError(f"Failed to sync route layer: {e}") from e
+        with self._route_layer_lock:
+            if self.route_layer is None:
+                from semantic_router.routers import SemanticRouter as AurelioSemanticRouter
+                from semantic_router.encoders import LocalEncoder
+
+                if self.encoder is None:
+                    self.encoder = LocalEncoder()
+                layer = AurelioSemanticRouter(encoder=self.encoder, routes=list(self.routes), auto_sync="local")
+                if hasattr(layer, "sync"):
+                    try:
+                        layer.sync("local")
+                    except Exception as e:
+                        logging.error(f"Semantic Router Layer Startup Error: {e}")
+                        raise RuntimeError(f"Failed to sync route layer: {e}") from e
+                self.route_layer = layer
  
     # has to change entirely
     def _setup_routes(self, routes: ThreadSafeMap):
         """Initialize routes and route layer"""
+        from semantic_router import Route
+
         router_routes = []
         for route, utterances in routes.items():
             route_obj = Route(name=route, utterances=utterances)
@@ -91,6 +94,8 @@ class SemanticRouter:
         return {"status": "routes setup", "routes": [r.name for r in router_routes]}
     
     def add_route(self, name, utterances):
+        from semantic_router import Route
+
         # route_layer may be None; log current known route names
         current_routes = getattr(self.route_layer, 'routes', self.routes)
         logging.info(f"Before adding routes: {current_routes}\n")

@@ -1,7 +1,6 @@
 import json, os, discord, logging, httpx, time, asyncio
 from discord.ext import commands
 from discord import app_commands
-from profanity_check import predict, predict_prob
 
 from utlis.config import require_discord_token, PROFANITY_THRESHOLD
 from backend.auth import auth_headers
@@ -533,10 +532,3 @@ class DiscordBot:
             return []
 
         return pdf_attachments
-
-
-
-
-
-        
- 

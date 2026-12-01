@@ -1,8 +1,9 @@
 # crudChroma.py
-import chromadb, uuid, os, urllib.parse, asyncio, logging, time
+import uuid, os, urllib.parse, asyncio, logging, time
+from threading import Lock
 
 
-from utlis.config import DB_PATH
+from utlis.config import require_db_path
 from databases.chroma.modelsChroma import generate_embedding
 from services.getPdfs import read_hyperlinks, match_filenames_to_urls
 from langchain.text_splitter import RecursiveCharacterTextSplitter
@@ -32,7 +33,19 @@ def create_pdf_text_splitter():
 
 class CRUD():
     def __init__(self):
-        self.client = chromadb.PersistentClient(path = DB_PATH)
+        self._client = None
+        self._client_lock = Lock()
+
+    @property
+    def client(self):
+        """Open the database on first use, never while importing the app."""
+        with self._client_lock:
+            if self._client is None:
+                path = require_db_path()
+                import chromadb
+
+                self._client = chromadb.PersistentClient(path=path)
+        return self._client
         
     async def save_to_db(self, data):
         # logger.info(f"Saving {data} to db")
