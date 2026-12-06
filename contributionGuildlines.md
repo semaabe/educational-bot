@@ -50,9 +50,10 @@ Each commit message should consist of a **type** and a **subject**:
 
 ## Linting
 
-CI runs `flake8 src/` as a **blocking** step in both workflows. The rules it
-enforces live in [`.flake8`](.flake8) at the repo root, so local runs and CI
-always use the same rules.
+CI runs `flake8 src/` as a **blocking** check in a separate `lint` job in both
+workflows. The job needs no database or secrets, so it runs on every PR,
+including PRs from forks. The rules it enforces live in [`.flake8`](.flake8) at
+the repo root, so local runs and CI always use the same rules.
 
 **Enforced today** (errors that would crash at runtime):
 
