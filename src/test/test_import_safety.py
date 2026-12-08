@@ -12,6 +12,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 GUARDS = """
 import importlib.abc
+import importlib.machinery
 import os
 import socket
 import ssl
@@ -28,13 +29,25 @@ socket.getaddrinfo = forbidden
 subprocess.check_output = forbidden
 https_context = ssl._create_default_https_context
 
+class NoHeavyLoader(importlib.abc.Loader):
+    def create_module(self, spec):
+        raise AssertionError('Eager heavy import: ' + spec.name)
+
+    def exec_module(self, module):
+        raise AssertionError('Eager heavy import: ' + module.__name__)
+
+
 class NoHeavyImports(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
         if fullname.split('.')[0] in {
             'nltk', 'spacy', 'sklearn', 'profanity_check',
             'chromadb', 'semantic_router', 'sentence_transformers',
         }:
-            raise AssertionError('Eager heavy import: ' + fullname)
+            # Availability probes (find_spec) do not load the package.
+            spec = importlib.machinery.PathFinder.find_spec(fullname, path)
+            if spec is not None:
+                spec.loader = NoHeavyLoader()
+            return spec
 
 sys.meta_path.insert(0, NoHeavyImports())
 """
@@ -54,6 +67,18 @@ def test_offline_imports_and_collection(tmp_path, collect):
         LANGSMITH_TRACING="false",
     )
     code = GUARDS + textwrap.dedent("""
+        import importlib.util
+
+        # Package discovery is harmless; executing an import must still fail.
+        assert importlib.util.find_spec('nltk') is not None
+        try:
+            import nltk
+        except AssertionError as exc:
+            assert 'Eager heavy import: nltk' in str(exc)
+        else:
+            raise AssertionError('Heavy import guard did not reject nltk')
+        assert 'nltk' not in sys.modules
+
         from backend import app
         from community_apps import discordHelper
         from services import nlpTools, queryLangchain
