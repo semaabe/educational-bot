@@ -45,6 +45,17 @@ The system uses a hierarchical semantic router that:
    pip install -r requirements.txt
    ```
 
+   Prepare NLP data explicitly while online, before processing messages:
+   ```sh
+   python -m nltk.downloader stopwords punkt_tab wordnet
+   ```
+   The requirements include spaCy's `en_core_web_sm` model. If installing
+   dependencies separately, install it with
+   `python -m spacy download en_core_web_sm`. For an offline deployment, prepare
+   these assets in the deployment image and set `NLTK_DATA` to their location.
+   Imports never download these assets or disable HTTPS certificate checks.
+   Missing data is reported when the corresponding NLP operation is used.
+
 3. **Set Up the Discord Bot:**
    - Follow Discord's guide to create a bot and obtain a token.
    - Configure the necessary permissions for the bot.
@@ -56,6 +67,22 @@ The system uses a hierarchical semantic router that:
    ```sh
    python src/main.py
    ```
+
+### Checking imports without services
+
+With the Python dependencies installed, test discovery does not require a
+`.env` file, API keys, downloaded NLP models, or running databases:
+
+```sh
+PYTHON_DOTENV_DISABLED=1 pytest --collect-only -q
+PYTHON_DOTENV_DISABLED=1 pytest src/test/test_import_safety.py src/test/test_lazy_resources.py -q
+```
+
+The import-safety tests use fresh processes, remove service credentials, and
+reject network connections and heavy model/database imports during collection.
+Running the integration tests themselves still requires their configured
+services. OpenAI keys and `DB_PATH` are checked when those resources are used;
+the local semantic router does not require an OpenAI key to be constructed.
 
 ### `/bot_status`
 

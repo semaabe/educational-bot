@@ -1,7 +1,6 @@
 import sys, os, httpx, discord, logging
 sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
 import numpy as np 
-from profanity_check import predict_prob
 from databases.chroma.modelsChroma import (
     GuildInfo, ChannelInfo, MemberInfoChannel
 )
@@ -155,6 +154,9 @@ async def available_commands():
 
 # Calculate the profanity score of a message
 async def profanity_checker(messages):
+    # Importing profanity_check loads its trained model.
+    from profanity_check import predict_prob
+
     contents = [message for message in messages]
     # save the content in a list; message should be a str
     for message in messages:

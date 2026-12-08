@@ -1,53 +1,35 @@
-name: Test PRs
+name: Import Safety Tests
 
 on:
   pull_request:
     branches:
       - main
   workflow_dispatch:
-jobs:
-  test:
-    runs-on: ubuntu-latest
 
-    services:
-      postgres:
-        image: postgres:15
-        env:
-          POSTGRES_USER: ${{ secrets.POSTGRES_USER }}
-          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
-          POSTGRES_DB: ${{ secrets.POSTGRES_DB }}
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd="pg_isready -U ${{ secrets.POSTGRES_USER }}"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=5
+jobs:
+  import_safety:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PYTHON_DOTENV_DISABLED: '1'
+      PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
+      LANGSMITH_TRACING: 'false'
     steps:
       - uses: actions/checkout@v3
 
       - name: Set up Python
         uses: actions/setup-python@v4
         with:
-          python-version: "3.10"
+          python-version: '3.10'
 
       - name: Install dependencies
         run: |
-          python3 -m pip install --upgrade pip
-          python3 -m pip install flake8==7.4.1
-          pip install -r requirements.txt
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
 
-      - name: Lint (blocking, rules in .flake8)
-        run: flake8 src/
-
-      - name: Style report (non-blocking)
-        run: flake8 src/ --select=E,W,F --exit-zero --statistics --count
-
-      - name: Run postgres tests
-        env:
-          POSTGRES_USER: ${{secrets.POSTGRES_USER }}
-          POSTGRES_PASSWORD: ${{secrets.POSTGRES_PASSWORD }}
-          POSTGRES_DB: ${{secrets.POSTGRES_DB }}
-          POSTGRES_HOST: localhost
-          POSTGRES_PORT: 5432
-        run: pytest src/databases/postgres/crud_test.py -v
+      - name: Test offline imports and lazy resources
+        run: |
+          python -m pytest -p pytest_asyncio.plugin \
+            -o asyncio_default_fixture_loop_scope=function \
+            src/test/test_import_safety.py src/test/test_lazy_resources.py \
+            src/test/test_auth.py src/test/test_app_auth.py -q

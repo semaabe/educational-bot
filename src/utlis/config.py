@@ -26,9 +26,6 @@ DATA_DIR = os.getenv(
     )
 )
 
-# Ensure data directory exists
-os.makedirs(DATA_DIR, exist_ok=True)
-
 def require_openai_api_key() -> str:
     if not OPENAI_API_KEY:
         raise RuntimeError("OPENAI_API_KEY is required for OpenAI operations")

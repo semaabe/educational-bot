@@ -1,37 +1,63 @@
 import re
 import asyncio
-import nltk
-import spacy
 import json
-import ssl
-from nltk.tokenize import word_tokenize
-from nltk.corpus import stopwords
-from nltk.stem import WordNetLemmatizer
+from functools import cached_property
+from threading import Lock
 from concurrent.futures import ThreadPoolExecutor
-from sklearn.feature_extraction.text import TfidfVectorizer
-from collections import Counter
 
-try:
-    _create_unverified_https_context = ssl._create_unverified_context
-except AttributeError:
-    pass
-else:
-    ssl._create_default_https_context = _create_unverified_https_context
 
-# Download necessary NLTK data
-nltk.download('stopwords')
-nltk.download('punkt')
-nltk.download('wordnet')
+NLTK_SETUP = (
+    "NLTK data is missing. Run: "
+    "python -m nltk.downloader stopwords punkt_tab wordnet"
+)
+
 
 class TextProcessor:
     def __init__(self):
-        # Load spaCy language model
-        self.nlp = spacy.load("en_core_web_sm")
-        self.lemmatizer = WordNetLemmatizer()
-        self.stop_words = set(stopwords.words('english'))
+        self._nlp = None
+        self._nlp_lock = Lock()
+
+    @property
+    def nlp(self):
+        # Metadata and phrase extraction can start in concurrent worker threads.
+        with self._nlp_lock:
+            if self._nlp is None:
+                import spacy
+
+                try:
+                    self._nlp = spacy.load("en_core_web_sm")
+                except OSError as exc:
+                    raise RuntimeError(
+                        "spaCy model is missing. Run: "
+                        "python -m spacy download en_core_web_sm"
+                    ) from exc
+        return self._nlp
+
+    @cached_property
+    def lemmatizer(self):
+        from nltk.stem import WordNetLemmatizer
+
+        return WordNetLemmatizer()
+
+    @cached_property
+    def stop_words(self):
+        from nltk.corpus import stopwords
+
+        try:
+            return set(stopwords.words('english'))
+        except LookupError as exc:
+            raise RuntimeError(NLTK_SETUP) from exc
 
     # --------- Preprocessing Functions --------- #
     def preprocess_text(self, text):
+        from nltk.tokenize import word_tokenize
+
+        try:
+            return self._preprocess_text(text, word_tokenize)
+        except LookupError as exc:
+            raise RuntimeError(NLTK_SETUP) from exc
+
+    def _preprocess_text(self, text, word_tokenize):
         # Tokenization
         tokens = word_tokenize(text)
 
@@ -88,6 +114,8 @@ class TextProcessor:
 
     # ---------- Extracting Keywords ---------- #
     def extract_keywords(self, documents, top_n=10):
+        from sklearn.feature_extraction.text import TfidfVectorizer
+
         vectorizer = TfidfVectorizer(max_df=0.85, stop_words='english')
         tfidf_matrix = vectorizer.fit_transform(documents)
         feature_names = vectorizer.get_feature_names_out()
