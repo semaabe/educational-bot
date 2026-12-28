@@ -12,7 +12,7 @@ def db():
 @pytest.fixture
 def created_user(db):
     with db.cursor() as cur:
-         cur.execute("DELETE FROM profiles.users;")
+         cur.execute("DELETE FROM profiles.users WHERE username = 'marclikestocode';")
          db.commit()
     created = postgres.create_user(db, "marclikestocode", "mw4725@nyu.edu", "student")
     yield created

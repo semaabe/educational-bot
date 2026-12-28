@@ -41,7 +41,8 @@ def test_role_based_queries():
         assert response.status_code == 200, f"{role} test failed with status {response.status_code}: {response.text}"
         
         data = response.json()
-        assert "answer" in data, f"{role} response missing 'answer'key. Got: {data}"
+        # /query only routes. No course is set up here, so nothing matches.
+        assert data["name"] is None, f"{role} was routed without any routes. Got: {data}"
         
         print(f"Result: PASSED")
 

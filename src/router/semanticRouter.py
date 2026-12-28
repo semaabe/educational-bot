@@ -1,7 +1,8 @@
 from semantic_router import Route
 from semantic_router.routers import SemanticRouter as AurelioSemanticRouter
 from semantic_router.encoders import LocalEncoder
-import os, sys, logging, inspect 
+from semantic_router.schema import RouteChoice
+import os, sys, logging, inspect, threading, asyncio
 
 # Adding path to ensure utils and backend are detected
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
@@ -39,6 +40,8 @@ class SemanticRouter:
         self.response_map_cache = {} # Cache for response maps per role
         self.routes = []
         self.route_layer = None
+        # Routes are set from a startup thread and from requests
+        self._routes_lock = threading.Lock()
 
         # Define all possible route responses
         self.route_responses = {
@@ -61,52 +64,39 @@ class SemanticRouter:
     async def mental_support_guidance(self, request=None):
         return "I'm here to support your wellbeing. Let's talk about what's on your mind."
 
-    def _init_route_layer(self):
-        """Lazily initialize the underlying AurelioSemanticRouter."""
-        if self.route_layer is None:
-            if self.encoder is None:
-                self.encoder = LocalEncoder()
-            self.route_layer = AurelioSemanticRouter(encoder=self.encoder, routes=list(self.routes), auto_sync="local")
-            if hasattr(self.route_layer, "sync"):
-                try:
-                    self.route_layer.sync("local")
-                except Exception as e:
-                    logging.error(f"Semantic Router Layer Startup Error: {e}")
-                    raise RuntimeError(f"Failed to sync route layer: {e}") from e
- 
-    # has to change entirely
-    def _setup_routes(self, routes: ThreadSafeMap):
-        """Initialize routes and route layer"""
-        router_routes = []
-        for route, utterances in routes.items():
-            route_obj = Route(name=route, utterances=utterances)
-            router_routes.append(route_obj)
-        # keep internal `self.routes` in sync with the route layer so
-        # later calls to `add_route` append rather than overwrite.
-        self.routes = router_routes
-        # ensure the route layer exists before updating
-        self._init_route_layer()
-        self.route_layer.routes = list(self.routes)
-        logging.info(f"Successfully setup routes: {self.route_layer.routes}")
-        return {"status": "routes setup", "routes": [r.name for r in router_routes]}
+    def _apply_routes(self, routes):
+        """Index `routes` and switch to them. Call with _routes_lock held.
+
+        Assigning route_layer.routes does not update the index the layer
+        matches against, so a new layer is built whenever the routes change.
+        """
+        layer = None
+        if routes:
+            layer = AurelioSemanticRouter(encoder=self.encoder, routes=list(routes), auto_sync="local")
+        self.routes = routes
+        self.route_layer = layer
+
+    def _setup_routes(self, routes: dict):
+        """Replace all routes with the given {name: utterances}."""
+        # A route without utterances has nothing to match against
+        router_routes = [Route(name=name, utterances=u) for name, u in routes.items() if u]
+        with self._routes_lock:
+            self._apply_routes(router_routes)
+        names = [r.name for r in router_routes]
+        logging.info(f"Successfully setup routes: {names}")
+        return {"status": "routes setup", "routes": names}
     
     def add_route(self, name, utterances):
-        # route_layer may be None; log current known route names
-        current_routes = getattr(self.route_layer, 'routes', self.routes)
-        logging.info(f"Before adding routes: {current_routes}\n")
-        logging.info(f"name: {name}, utterances: {utterances}")
-        route_obj = Route(name=name, utterances=utterances)
-        self.routes.append(route_obj)
-        # ensure router is initialized then update
-        self._init_route_layer()
-        self.route_layer.routes = self.routes
-        if hasattr(self.route_layer, "sync"):
-            try:
-                self.route_layer.sync("local")
-            except Exception as e:
-                logging.error(f'Add Route Error: {e}')
-        logging.info(f"Successfully added routes: {self.route_layer.routes}")
+        """Add a route, replacing any existing one with the same name."""
+        with self._routes_lock:
+            others = [r for r in self.routes if r.name != name]
+            self._apply_routes(others + [Route(name=name, utterances=utterances)])
+        logging.info(f"Successfully added route: {name}")
 
+    def remove_route(self, name):
+        with self._routes_lock:
+            if any(r.name == name for r in self.routes):
+                self._apply_routes([r for r in self.routes if r.name != name])
 
     async def fallback_response(self, request=None):
         return "I'm not sure I understood that. Could you rephrase or ask something more specific?"
@@ -132,9 +122,10 @@ class SemanticRouter:
         """Main entry point to process a query through the semantic router"""
         try:
             logging.info("Attempting to use route layer")
-            # ensure route layer is ready (lazy init)
-            self._init_route_layer()
-            route = self.route_layer(request.query)
+            if self.route_layer is None:
+                # No course has been set up, so nothing can match
+                return RouteChoice()
+            route = await asyncio.to_thread(self.route_layer, request.query)
             logging.info(f"Raw route result type: {type(route)}; repr: {repr(route)}")
 
             # Normalize route to an object with a `name` attribute expected by the caller

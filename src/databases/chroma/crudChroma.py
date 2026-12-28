@@ -4,9 +4,9 @@ import chromadb, uuid, os, urllib.parse, asyncio, logging, time
 
 from utlis.config import DB_PATH
 from databases.chroma.modelsChroma import generate_embedding
-from services.getPdfs import read_hyperlinks, match_filenames_to_urls
+from services.getPdfs import read_hyperlinks, match_filenames_to_urls, HYPERLINKS_FILE
+from utlis.pdf_helpers import extract_pdf_text
 from langchain.text_splitter import RecursiveCharacterTextSplitter
-from langchain_community.document_loaders import DirectoryLoader
 import logging
 
 logger = logging.getLogger("crudChroma")
@@ -91,8 +91,10 @@ class CRUD():
             return results
 
         except Exception as e:
-            print(f"Error with retrieving relevant history: {e}")
-            return []
+            # An empty result would look like "no material on this" to the caller.
+            logging.error(f"Error with similarity search in {collection_name}: {e}")
+            raise
+
     async def get_data_by_id(self, collection_name, ids):
         # convert ids to str
         ids = [str(id) for id in ids]
@@ -133,84 +135,47 @@ class CRUD():
             return []
     
     async def save_pdfs(self, file_path, collection_name):
-        # Use file_path as-is (already absolute from caller)
-        if not file_path:
-            file_path = '/app/pdfs'
-        
-        print(f"Saving PDFs from {file_path} to collection {collection_name}")
-        logging.info(f"save_pdfs: Looking for PDFs at {file_path}")
-        
-        # Check if directory exists
-        if not os.path.exists(file_path):
-            error_msg = f"Directory not found: {file_path}"
-            print(f"crudChroma.py: Error with loading PDFs: {error_msg}")
-            logging.error(f"crudChroma.py: {error_msg}")
-            return []  # Return empty list instead of None
-        
-        # Get the files
-        try:
-            loader = DirectoryLoader(file_path, glob = "*.pdf", show_progress = True)
-            docs = loader.load()
-            logging.info(f"save_pdfs: Successfully loaded {len(docs)} PDF documents")
+        """Chunk, embed and save every PDF in a folder.
 
-        except Exception as e:
-            print(f"crudChroma.py: Error with loading PDFs: {e}")
-            logging.error(f"crudChroma.py: Error with loading PDFs from {file_path}: {e}")
-            return []  # Return empty list instead of None
-        
+        Returns {filename: chunk count}. Files without extractable text are
+        skipped; a missing folder raises FileNotFoundError.
+        """
+        filenames = sorted(name for name in os.listdir(file_path) if name.lower().endswith(".pdf"))
+        logging.info(f"save_pdfs: Found {len(filenames)} PDFs at {file_path}")
 
-        # split the text
-        text_splitter = create_pdf_text_splitter()
+        stems = [os.path.splitext(name)[0] for name in filenames]
+        matched_urls = match_filenames_to_urls(stems, read_hyperlinks(HYPERLINKS_FILE))
 
-        # get docs, ids, and filenames (for metadata purposes)
-        docs = text_splitter.split_documents(docs)
-        ids = [str(uuid.uuid4()) for _ in range(len(docs))]
+        saved = {}
+        for filename, stem in zip(filenames, stems):
+            text = await asyncio.to_thread(extract_pdf_text, os.path.join(file_path, filename))
+            chunks = [chunk for chunk in create_pdf_text_splitter().split_text(text) if chunk.strip()]
+            if not chunks:
+                logging.warning(f"save_pdfs: No extractable text in {filename}, skipped")
+                continue
 
-        # remove the file path and extension from the source
-        filenames = [doc.metadata['source'].split('/')[-1].split('.')[0] for doc in docs]
+            url, link_text = matched_urls[stem]
+            title = urllib.parse.unquote(stem.replace('_', ' '))
 
-        # get the hyperlinks for the pdfs with filenames
-        hyperlinks_file = f"{file_path}/../hyperlinks.csv"
-        urls = read_hyperlinks(hyperlinks_file)
-        matched_urls = match_filenames_to_urls(filenames, urls)
+            items = []
+            for chunk_index, chunk in enumerate(chunks):
+                items.append({
+                    "collection_name": collection_name,
+                    "document": chunk,
+                    # The link text describes the file, so it helps matching
+                    "embedding": await generate_embedding(f"{link_text} {chunk}" if url else chunk),
+                    "metadata": {
+                        "id": str(uuid.uuid4()),
+                        "source": f"[{title}]({url})" if url else title,
+                        "filename": filename,
+                        "chunk_index": chunk_index,
+                        "total_chunks": len(chunks),
+                    }
+                })
+            await self.replace_file(collection_name, filename, items)
+            saved[filename] = len(chunks)
 
-        for filename, url in matched_urls.items():
-            print(f"{filename}: {url}")
-
-        # save the docs in the collection with collection_name
-        collection = self.client.get_or_create_collection(collection_name)
-
-        data_to_save = []
-        for doc, id, filename in zip(docs, ids, filenames):
-            url, text = matched_urls.get(filename, (None, "Description not found"))
-            combined_text = f"{text} {doc.page_content}"
-            # print the first 50 characters of the combined text
-            print(f"Combined text: {combined_text[:50]}...")
-            embedding = await generate_embedding(combined_text)
-            
-            # Format the filename
-            filename = urllib.parse.unquote(filename.replace('_', ' '))
-            
-            if url:
-                source = f"[{filename}]({url})"
-            else:
-                source = filename
-            
-            # Prepare the metadata for saving
-            metadata = {
-                "id": id,
-                "source": source
-            }
-
-            # Add to data to be saved
-            data_to_save.append({
-                "collection_name": collection_name,
-                "document": doc,
-                "embedding": embedding,
-                "metadata": metadata
-            })
-
-        return data_to_save
+        return saved
     
     async def save_pdfs_from_discord(self, user, collection_name, filename, text):
         """Split one uploaded PDF's text into chunks and embed each chunk.
@@ -248,8 +213,31 @@ class CRUD():
 
         return data_to_save
 
+    async def get_file_ids(self, collection_name, filename):
+        """Ids of the chunks already stored for one file."""
+        collection = await asyncio.to_thread(self.client.get_or_create_collection, str(collection_name))
+        stored = await asyncio.to_thread(collection.get, where={"filename": filename}, include=[])
+        return stored["ids"]
+
+    async def replace_file(self, collection_name, filename, items):
+        """Save a file's chunks and drop those of its previous version.
+
+        The previous version is removed only once every new chunk is saved. If
+        saving fails, the new chunks are removed and the old ones are kept.
+        """
+        old_ids = await self.get_file_ids(collection_name, filename)
+        try:
+            await self.save_to_db(items)
+        except Exception:
+            try:
+                await self.delete_documents(collection_name, [item["metadata"]["id"] for item in items])
+            except Exception as cleanup_error:
+                logging.error(f"Failed to roll back chunks of {filename}: {cleanup_error}")
+            raise
+        await self.delete_documents(collection_name, old_ids)
+
     async def delete_documents(self, collection_name, ids):
-        """Remove documents by id; used to roll back a partially saved upload."""
+        """Remove documents by id."""
         if not ids:
             return
         collection = await asyncio.to_thread(self.client.get_or_create_collection, str(collection_name))

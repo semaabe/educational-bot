@@ -255,9 +255,9 @@ class DiscordBot:
             await interaction.response.send_message("Loading PDFs from the course website...")
             response = await send_to_app("load_course_materials", data={})
             if response.status_code == 200:
-                await interaction.followup.send("PDFs loaded successfully.")
+                await interaction.followup.send(response.json()["message"])
             else:
-                await interaction.followup.send("Failed to load PDFs.")
+                await interaction.followup.send(f"Failed to load PDFs: {response.text[:1500]}")
         
         @self.tree.command(name="upload", description="Upload PDFs to a collection")
         @app_commands.describe(
@@ -335,8 +335,8 @@ class DiscordBot:
             response = await get_from_app('collections')
             if response and response.status_code == 200:
                 collections_data = response.json()
-                # If your backend returns {'collections': [...], 'total_count': ...}
-                collections = collections_data.get('collections', collections_data)
+                # The backend returns a plain list of collections
+                collections = collections_data
                 if isinstance(collections, list):
                     formatted = "\n".join(
                         [
@@ -348,7 +348,7 @@ class DiscordBot:
                     )
                 else:
                     formatted = str(collections)
-                await interaction.followup.send(f"**Collections:**\n{formatted}")
+                await send_in_chunks(interaction.followup, f"**Collections:**\n{formatted}")
             else:
                 await interaction.followup.send("Failed to retrieve collections.")
             
@@ -508,7 +508,7 @@ class DiscordBot:
             answer = response_json.get('answer', {})
             if isinstance(answer, str):
                 result = answer
-                sources = []
+                sources = response_json.get('sources', [])
             elif isinstance(answer, dict):
                 result = answer.get('result', 'No result found')
                 sources = answer.get('sources', [])

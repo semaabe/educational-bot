@@ -1,11 +1,11 @@
 import PyPDF2
 import asyncio
 
-def _extract_pdf_text(file_obj):
+def extract_pdf_text(file_obj):
     """
     Synchronous helper to extract text from PDF.
     Args:
-        file_obj: File-like object containing PDF data
+        file_obj: File-like object containing PDF data, or a path to one
     Returns:
         str: All text from the PDF
     """
@@ -24,4 +24,4 @@ async def read_pdf_text(file):
         str: All text from the PDF
     """
     # Offload synchronous PDF parsing to a worker thread
-    return await asyncio.to_thread(_extract_pdf_text, file.file)
+    return await asyncio.to_thread(extract_pdf_text, file.file)

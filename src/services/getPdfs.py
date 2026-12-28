@@ -11,6 +11,7 @@ PDF_FOLDER = os.getenv('PDF_OUTPUT_DIR', '/app/pdfs')
 PPTX_FOLDER = '/app/pptx_files'
 URL_FILENAME = 'hyperlinks.csv'
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
+HYPERLINKS_FILE = os.path.join(CURRENT_DIR, URL_FILENAME)
 
 def get_all_hyperlinks(url, base_link):
     try:
@@ -33,7 +34,7 @@ def get_all_hyperlinks(url, base_link):
                 link = href if href.startswith('http') else base_link + href
                 hyperlinks.append((link, text))
 
-        with open(f'{CURRENT_DIR}/{URL_FILENAME}', 'w', newline='') as f:
+        with open(HYPERLINKS_FILE, 'w', newline='') as f:
             writer = csv.writer(f)
             writer.writerow(['Link', 'Text'])
             writer.writerows(hyperlinks)
@@ -125,6 +126,9 @@ def create_folders(*folders):
 # ---------------------------- Other helper functions ----------------------------
 
 def read_hyperlinks(file_path):
+    # PDFs that were not scraped have no link list; they are cited by filename.
+    if not os.path.exists(file_path):
+        return []
     with open(file_path, newline='') as csvfile:
         reader = csv.reader(csvfile)
         urls_with_texts = [(row[0], row[1]) for row in reader]

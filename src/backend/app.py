@@ -38,6 +38,8 @@ from backend.middleware.role_middleware import RoleMiddleware
 
 sys.path.append(os.path.join(os.path.dirname(__file__), 'src'))
 
+NO_MATERIAL_ANSWER = "I couldn't find anything about that in the course materials."
+
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 
@@ -167,7 +169,7 @@ async def channel_query(request: QueryRequest):
 async def setup_routes(routes: dict = Body(...)):
     try:
         logging.info("Attempting to setup routes\n")
-        response = semantic_router._setup_routes(routes)
+        response = await asyncio.to_thread(semantic_router._setup_routes, routes)
 
         if response is None:
             raise ValueError("Could not setup routes - endpoint call")
@@ -190,25 +192,25 @@ async def resource_query(request: QueryRequest):
                 raise HTTPException(status_code=503, detail=response.get('error'))
             raise HTTPException(status_code=500, detail=response.get('error'))
 
-        # should generate a response based on this
+        # Without material there is nothing to answer from, so GPT is not asked
+        if response is None or response.name is None:
+            return {'answer': NO_MATERIAL_ANSWER, 'sources': []}
 
-        if response is None:
-            raise ValueError("Process_query returned none")
-    
         # Limit the documents sent to the LLM by doing a similarity search
         query = request.query
         query_embedding = await generate_embedding(query)
         similar = await crud.get_data_by_similarity(response.name, query_embedding, top_k=3)
 
-        # Chroma returns documents as a list-of-lists for batched queries; extract the first list
-        relevant_documents = []
-        try:
-            docs = similar.get('documents', [])
-            if isinstance(docs, list) and len(docs) > 0:
-                relevant_documents = docs[0]
-        except Exception as e:
-            relevant_documents = []
-            logging.info(f'Unable to pull relevant documents: {e}')
+        # Chroma returns one list per query; only one query is sent
+        relevant_documents = similar["documents"][0]
+        if not relevant_documents:
+            return {'answer': NO_MATERIAL_ANSWER, 'sources': []}
+
+        # Files the answer was given, best match first, without repeats
+        sources = list(dict.fromkeys(
+            metadata["source"] for metadata in similar["metadatas"][0]
+            if metadata and metadata.get("source")
+        ))
 
         logging.info(f"Relevant documents (top_k=3): {relevant_documents}")
 
@@ -223,8 +225,10 @@ async def resource_query(request: QueryRequest):
                     query, PROMPTS['expert_instruction'], combined_data
                 )        
         logging.info(f"Answer: {answer}")
-        return {'answer': answer}
+        return {'answer': answer, 'sources': sources}
 
+    except HTTPException:
+        raise
     except Exception as e:
         logging.error(f"Error with course material related question: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -342,7 +346,7 @@ async def create_collection(payload: CollectionCreate):
     new_utterances = await UTTERANCES.get(name)
 
     if new_utterances:
-        semantic_router.add_route(name=name, utterances=new_utterances)
+        await asyncio.to_thread(semantic_router.add_route, name=name, utterances=new_utterances)
     else:
         logging.warning(f"No utterances found for collection '{name}', route not added.")
 
@@ -370,6 +374,8 @@ async def delete_collection(name: str):
     result = await crud.delete_collection(name)
     if isinstance(result, dict) and result.get("error"):
         raise HTTPException(status_code=404, detail=result["error"])
+    # Otherwise questions keep matching a course that is gone
+    await asyncio.to_thread(semantic_router.remove_route, name)
     return result
 
 @app.post('/load_course_materials', dependencies=[Depends(require_roles(*CONTENT_ROLES))])
@@ -378,24 +384,19 @@ async def load_course_materials():
     logging.info(f"load_course_materials: Using PDF_OUTPUT_DIR={file_path}")
     collection_name = "course_materials"
     try:
-        data = await crud.save_pdfs(file_path, collection_name) 
-
-        # Check if data is None or empty
-        if not data:
-            logging.warning(f"No PDF data returned from save_pdfs. Directory may be empty or not exist.")
-            return {"message": "No PDFs found to load.", "status": "warning"}
-
-        # save the data to the database in chunks of ten documents
-        chunk_size = 10
-        for i in range(0, len(data), chunk_size):
-            await crud.save_to_db(data[i:i+chunk_size])
-
-        logging.info(f"Successfully loaded {len(data)} PDF chunks into Chroma.")
-        return {"message": f"PDFs loaded successfully. {len(data)} chunks saved."}
-    
+        saved = await crud.save_pdfs(file_path, collection_name)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail=f"PDF folder not found: {file_path}")
     except Exception as e:
         logging.error(f"app.py: Error with loading PDFs: {e}")
-        return {"message": f"Failed to load PDFs: {str(e)}", "status": "error"}, 500
+        raise HTTPException(status_code=500, detail=f"Failed to load PDFs: {e}")
+
+    if not saved:
+        raise HTTPException(status_code=404, detail=f"No readable PDFs found in {file_path}")
+
+    chunks = sum(saved.values())
+    logging.info(f"Successfully loaded {len(saved)} PDFs ({chunks} chunks) into Chroma.")
+    return {"message": f"Loaded {len(saved)} PDF(s) as {chunks} chunks.", "files": saved}
 
 def _user_response(user):
     if not user or not user.get("success") or not user.get("data"):
@@ -484,7 +485,6 @@ async def _upload_one_pdf(file: UploadFile, collection_name: str, user: str) -> 
         result["error"] = "Invalid file type. Only PDFs are allowed."
         return result
 
-    saved_ids = []
     try:
         text = await read_pdf_text(file)
         data = await crud.save_pdfs_from_discord(user, collection_name, file.filename, text)
@@ -492,11 +492,8 @@ async def _upload_one_pdf(file: UploadFile, collection_name: str, user: str) -> 
             result["error"] = "No extractable text found in the PDF."
             return result
 
-        batch_size = 10
-        for i in range(0, len(data), batch_size):
-            batch = data[i:i + batch_size]
-            await crud.save_to_db(batch)
-            saved_ids.extend(item["metadata"]["id"] for item in batch)
+        # Uploading a file again replaces it instead of storing it twice
+        await crud.replace_file(collection_name, file.filename, data)
 
         result["status"] = "success"
         result["chunks"] = len(data)
@@ -504,11 +501,6 @@ async def _upload_one_pdf(file: UploadFile, collection_name: str, user: str) -> 
     except Exception as e:
         logging.error(f"app.py: Error with uploading {file.filename}: {e}")
         result["error"] = str(e)
-        # Don't leave a half-indexed file behind when it is reported as failed.
-        try:
-            await crud.delete_documents(collection_name, saved_ids)
-        except Exception as cleanup_error:
-            logging.error(f"app.py: Failed to roll back chunks of {file.filename}: {cleanup_error}")
     return result
 
 
