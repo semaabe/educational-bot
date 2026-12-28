@@ -15,7 +15,9 @@ from backend import auth
 from community_apps import getMessageDiscord
 from databases.chroma import crudChroma
 from router.semanticRouter import SemanticRouter
+from router import utterances
 from services import queryLangchain
+from utlis.prompts import NOT_ANSWERED
 
 CALCULUS = ["How do I find the derivative of a function?", "Can you explain the chain rule?"]
 NARUTO = ["Who are the members of Team 7 in Naruto?", "What are the tailed beasts in Naruto?"]
@@ -109,6 +111,27 @@ def test_gpt_is_not_asked_without_material(client, router, llm, routes):
     llm.invoke.assert_not_called()
 
 
+def test_question_matching_no_route_searches_every_course(client, router, llm, crud, pdf_text):
+    crud.client.create_collection("Calculus", metadata={"description": "Calc 1"})
+    upload(client)
+    response = client.post("/resource_query", json=QUERY)
+    assert response.json() == {"answer": "Use the power rule.", "sources": ["week1.pdf"]}
+
+
+def test_unmatched_question_does_not_search_chat_history(client, router, llm, crud):
+    crud.client.create_collection("chat_history_2").add(
+        ids=["1"], documents=["private message"], embeddings=[[1.0, 1.0, 2.0]])
+    assert client.post("/resource_query", json=QUERY).json()["answer"] == app_module.NO_MATERIAL_ANSWER
+    llm.invoke.assert_not_called()
+
+
+def test_no_sources_when_the_files_do_not_answer(client, router, llm, pdf_text):
+    router._setup_routes({"Calculus": CALCULUS})
+    upload(client)
+    llm.invoke.return_value.content = NOT_ANSWERED
+    assert client.post("/resource_query", json=QUERY).json() == {"answer": NOT_ANSWERED, "sources": []}
+
+
 def test_failed_search_is_an_error_not_missing_material(client, router, crud, monkeypatch):
     router._setup_routes({"Calculus": CALCULUS})
     monkeypatch.setattr(crud, "client", Mock(get_or_create_collection=Mock(side_effect=RuntimeError("down"))))
@@ -196,6 +219,20 @@ def test_deleted_course_stops_matching(client, router, llm, pdf_text):
     upload(client)
     assert client.delete("/collections/Calculus").status_code == 200
     assert client.post("/resource_query", json=QUERY).json()["answer"] == app_module.NO_MATERIAL_ANSWER
+
+
+@pytest.mark.parametrize("reply, routed", [
+    ('```python\nnot a list', False),
+    ('renamed_by_gpt = ["What is a limit?", "Explain integrals"]', True),
+])
+def test_new_collection_reports_whether_it_is_routed(client, router, llm, reply, routed, monkeypatch, tmp_path):
+    monkeypatch.setattr(utterances, "_get_utterances_path", lambda: str(tmp_path / "utterances.json"))
+    llm.invoke.return_value.content = reply
+    name = f"calc-{routed}"
+    response = client.post("/collections", json={"name": name, "description": "Calc 1"})
+    assert response.status_code == 200
+    assert response.json()["routed"] is routed
+    assert [r.name for r in router.routes] == ([name] if routed else [])
 
 
 # --- Discord replies ----------------------------------------------------------

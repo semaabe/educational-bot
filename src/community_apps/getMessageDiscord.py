@@ -327,7 +327,10 @@ class DiscordBot:
             else:
                 logging.warning(f"No utterances found for collection {collection_name}")
             
-            await interaction.followup.send(f"Collection `{collection_name}` created successfully.")
+            reply = f"Collection `{collection_name}` created successfully."
+            if not response.json().get("routed"):
+                reply += "\nIts example questions could not be generated. Restart the bot to try again."
+            await interaction.followup.send(reply)
 
         @self.tree.command(name="get_collections", description="Retrieve all of the existing collections")
         async def get_collections(interaction: discord.Interaction):

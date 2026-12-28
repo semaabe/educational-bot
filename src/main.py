@@ -8,7 +8,7 @@ from utlis.config import require_discord_token
 from backend.auth import auth_headers
 import httpx
 import logging
-from router.utterances import UTTERANCES
+from router.utterances import UTTERANCES, create_utterances
 
 # temp
 from databases.chroma.crudChroma import CRUD
@@ -104,7 +104,14 @@ async def main():
 
         if not name or not description:
             continue
-        utterances = await UTTERANCES.get(name) or []
+        utterances = await UTTERANCES.get(name)
+        if not utterances:
+            # Generation failed when the collection was created, so try again
+            try:
+                await create_utterances(name, description)
+            except Exception as e:
+                logging.error(f"Could not generate utterances for '{name}': {e}")
+            utterances = await UTTERANCES.get(name) or []
         await routes.set(name, utterances)
 
     # Send the routes map to backend to set up semantic router

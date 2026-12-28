@@ -29,7 +29,7 @@ from databases.chroma.modelsChroma import (
     generate_embedding, ChatHistory, GuildInfo, ChannelInfo, MemberInfoChannel, ChannelList
 )
 from databases.postgres.crudPostgres import PostgresCRUD
-from utlis.prompts import PROMPTS
+from utlis.prompts import PROMPTS, NOT_ANSWERED
 from backend.auth import (
     require_roles, AuthenticatedUser, ADMIN_ROLES, CONTENT_ROLES, QUERY_ROLES
 )
@@ -192,39 +192,51 @@ async def resource_query(request: QueryRequest):
                 raise HTTPException(status_code=503, detail=response.get('error'))
             raise HTTPException(status_code=500, detail=response.get('error'))
 
-        # Without material there is nothing to answer from, so GPT is not asked
-        if response is None or response.name is None:
-            return {'answer': NO_MATERIAL_ANSWER, 'sources': []}
+        # A general question ("What assignments are there?") often resembles none
+        # of a course's example questions, so without a match every course is searched.
+        if response is not None and response.name is not None:
+            collection_names = [response.name]
+        else:
+            collection_names = [
+                c["name"] for c in await crud.list_collections()
+                if c["description"] and c["name"] != "grading_expert"
+            ]
 
-        # Limit the documents sent to the LLM by doing a similarity search
         query = request.query
-        query_embedding = await generate_embedding(query)
-        similar = await crud.get_data_by_similarity(response.name, query_embedding, top_k=3)
+        matches = []
+        if collection_names:
+            query_embedding = await generate_embedding(query)
+            matches = await crud.search_collections(collection_names, query_embedding, top_k=5)
 
-        # Chroma returns one list per query; only one query is sent
-        relevant_documents = similar["documents"][0]
-        if not relevant_documents:
+        # Without material there is nothing to answer from, so GPT is not asked
+        if not matches:
             return {'answer': NO_MATERIAL_ANSWER, 'sources': []}
 
+        # The filename tells GPT which passages belong together and what they are from
+        relevant_documents = [
+            f"[File: {(metadata or {}).get('source', 'unknown')}]\n{document}" for document, metadata in matches
+        ]
         # Files the answer was given, best match first, without repeats
         sources = list(dict.fromkeys(
-            metadata["source"] for metadata in similar["metadatas"][0]
-            if metadata and metadata.get("source")
+            metadata["source"] for _, metadata in matches if metadata and metadata.get("source")
         ))
 
-        logging.info(f"Relevant documents (top_k=3): {relevant_documents}")
+        logging.info(f"Relevant documents: {relevant_documents}")
 
         # combine the relevant messages and channel info
         combined_data = {
             "relevant_documents": relevant_documents,
             "query": query,
-            "question_type": getattr(response, 'name', str(response))
+            "question_type": ", ".join(collection_names)
         }
 
         answer = await fetchGptResponse(
                     query, PROMPTS['expert_instruction'], combined_data
                 )        
         logging.info(f"Answer: {answer}")
+        if NOT_ANSWERED in answer:
+            # The files did not answer it, so they are not its sources
+            sources = []
         return {'answer': answer, 'sources': sources}
 
     except HTTPException:
@@ -336,10 +348,9 @@ async def create_collection(payload: CollectionCreate):
         raise HTTPException(status_code=400, detail=f"Failed to create collection: {e}")
 
     # generate utterances based on the description
-    query = f"Collection name: {name}\nCategory description: {description}"
     try:
         logging.info("attempting to create utterances")
-        await create_utterances(query)
+        await create_utterances(name, description)
     except Exception as e:
         logging.error(f"Failed to generate utterances for collection '{name}': {e}")
     
@@ -353,6 +364,7 @@ async def create_collection(payload: CollectionCreate):
     info = await crud.get_collection_info(name)
     if isinstance(info, dict) and info.get("error"):
         raise HTTPException(status_code=404, detail=info["error"])
+    info["routed"] = bool(new_utterances)
     return info
 
 @app.get('/collections', dependencies=[Depends(require_roles(*QUERY_ROLES))])

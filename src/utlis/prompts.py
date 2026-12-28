@@ -44,6 +44,9 @@ You have presented a clear argument, but could strengthen it with more diverse e
 
 '''
 
+# What GPT must reply when the course materials do not cover the question
+NOT_ANSWERED = "The available documents do not fully answer this query."
+
 EXPERT_INSTRUCTION = """
     You are an expert assistant answering questions using the provided context.
 
@@ -59,7 +62,7 @@ EXPERT_INSTRUCTION = """
     Guidelines:
     - Only use the provided context to answer the query.
     - Tailor your response to the question type (e.g., explanation, step-by-step guide, summary, etc.).
-    - If the context lacks enough information, respond with: "The available documents do not fully answer this query."
+    - If the context lacks enough information, respond with exactly: "The available documents do not fully answer this query."
 
     Provide the best possible answer below:
 """

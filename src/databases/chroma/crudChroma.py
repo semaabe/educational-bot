@@ -213,6 +213,15 @@ class CRUD():
 
         return data_to_save
 
+    async def search_collections(self, collection_names, query_embedding, top_k=5):
+        """Best (document, metadata) pairs across collections, closest first."""
+        matches = []
+        for name in collection_names:
+            result = await self.get_data_by_similarity(name, query_embedding, top_k=top_k)
+            matches.extend(zip(result["distances"][0], result["documents"][0], result["metadatas"][0]))
+        matches.sort(key=lambda match: match[0])
+        return [(document, metadata) for _, document, metadata in matches[:top_k]]
+
     async def get_file_ids(self, collection_name, filename):
         """Ids of the chunks already stored for one file."""
         collection = await asyncio.to_thread(self.client.get_or_create_collection, str(collection_name))

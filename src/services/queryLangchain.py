@@ -18,10 +18,13 @@ import sys
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '../..')))
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 
+# OpenAI retires models; every chat call uses this one, so it is changed here only.
+CHAT_MODEL = "gpt-5.4-mini"
+
 def create_llm():
     return ChatOpenAI(
         temperature=0,
-        model_name="gpt-3.5-turbo",
+        model_name=CHAT_MODEL,
         max_tokens=500,
         openai_api_key=require_openai_api_key(),
         cache=None,
@@ -31,7 +34,7 @@ def create_llm():
 def create_openai_client():
     return OpenAI(api_key=require_openai_api_key())
 
-MAX_CONTEXT_DOCS = 3
+MAX_CONTEXT_DOCS = 5
 MAX_CHARS_PER_DOC = 1500
 
 
@@ -180,7 +183,7 @@ async def fetchGptResponseTwo(query, role, data=[]):
 
     try:
         response = client.chat.completions.create(
-            model="gpt-3.5-turbo",
+            model=CHAT_MODEL,
             messages=messages,
             temperature=0,
             max_tokens=500,
