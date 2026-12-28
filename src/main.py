@@ -1,4 +1,4 @@
-import asyncio, uvicorn, sys, os, discord, subprocess
+import asyncio, uvicorn, sys, os, discord
 from discord.ext import commands
 from community_apps.getMessageDiscord import DiscordBot
 from backend.app import app as fastapi_app
@@ -9,9 +9,6 @@ from backend.auth import auth_headers
 import httpx
 import logging
 from router.utterances import UTTERANCES, create_utterances
-
-# temp
-from databases.chroma.crudChroma import CRUD
 
 sys.path.append(os.path.join(os.path.dirname(__file__), 'src'))
 
@@ -141,16 +138,6 @@ if __name__ == "__main__":
 
     except KeyboardInterrupt:
         print("Shutting down...")
-
-
-# async def load_pdfs():
-#     # print current working directory
-#     crud = CRUD()
-#     await crud.save_pdfs("./src/services/pdf_files", "course_materials")
-
-
-# if __name__ == "__main__":
-#     asyncio.run(load_pdfs())
 
 
 '''

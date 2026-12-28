@@ -1,7 +1,6 @@
 import sys, os, logging, ast
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '../..')))
 
-import asyncio
 from router.RouteMap import ThreadSafeMap
 from services.queryLangchain import fetchGptResponse
 import json
@@ -119,12 +118,3 @@ async def create_utterances(name, description):
         logging.info(f"Updated utterances: {UTTERANCES}")
     except Exception as e:
         raise Exception(f"Error creating utterances: {e}")
-
-
-# Tests
-# ex = """
-# name: mentalSupportUtterances, description: Student expressions related to academic stress, burnout, lack of motivation, and requests for emotional or mental health support.
-# """
-# if __name__ == "__main__":
-#     # result = asyncio.run(create_utterances(ex))
-#     print(str(UTTERANCES))

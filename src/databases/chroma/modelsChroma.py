@@ -1,5 +1,4 @@
 # modelsChroma.py
-import asyncio
 from langchain.schema import Document
 from langchain_openai import OpenAIEmbeddings
 from langchain_community.embeddings.sentence_transformer import SentenceTransformerEmbeddings

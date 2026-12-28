@@ -2,9 +2,6 @@ import sys, os, httpx, discord, logging
 sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
 import numpy as np 
 from profanity_check import predict_prob
-from databases.chroma.modelsChroma import (
-    GuildInfo, ChannelInfo, MemberInfoChannel
-)
 from services.nlpTools import TextProcessor
 from utlis.config import PROFANITY_THRESHOLD
 from backend.auth import auth_headers
@@ -161,8 +158,6 @@ async def profanity_checker(messages):
         contents.append(message)
 
     profanity_scores = predict_prob(contents) # numpy list
-    # total_score = sum(profanity_scores)
-    # average_score = total_score / len(messages) if messages else 0
 
     return profanity_scores
 

@@ -35,7 +35,6 @@ class CRUD():
         self.client = chromadb.PersistentClient(path = DB_PATH)
         
     async def save_to_db(self, data):
-        # logger.info(f"Saving {data} to db")
         for item in data:
             collection_name, document, embedding, metadata = (
                 item['collection_name'], item['document'], item['embedding'], item.get('metadata', {})
@@ -104,7 +103,6 @@ class CRUD():
             results = await asyncio.to_thread(
                 collection.get,
                 ids=ids,
-                # where={"style": "style1"}
             )
 
             logging.info(f"get_data_by_id {collection_name} took {(time.perf_counter() - start) * 1000:.2f}ms")
@@ -113,15 +111,6 @@ class CRUD():
         except Exception as e:
             print(f"Error with retrieving data by id: {e}")
             return []
-
-    async def delete_collection(self, name):
-        start = time.perf_counter()
-        try:
-            await asyncio.to_thread(self.client.delete_collection, name=name)
-            logging.info(f"delete_collection {name} took {(time.perf_counter() - start) * 1000:.2f}ms")
-        except Exception as e:
-            print(f"Error with deleting collection: {e}")
-            raise
 
     async def get_all_documents(self, collection_name):
         start = time.perf_counter()

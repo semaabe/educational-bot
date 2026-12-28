@@ -1,7 +1,6 @@
 import asyncio
 import sys
 import os
-from pathlib import Path
 import pytest
 
 # Add src to path so imports work

@@ -1,6 +1,6 @@
 # app.py
 
-import httpx, uvicorn, chromadb, time, asyncio
+import uvicorn, time, asyncio
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Body, Depends
 from fastapi.responses import JSONResponse
 from typing import Union, List, Any
@@ -14,16 +14,14 @@ import os
 import logging
 import subprocess
 
-# from router.semanticRouter import process_query
 from router.semanticRouter import create_router
 from router.utterances import create_utterances, UTTERANCES
 from backend.modelsPydantic import (
-    QueryResponse, QueryRequest, UpdateChannelInfo, UpdateChatHistory, 
+    QueryRequest, UpdateChannelInfo, UpdateChatHistory,
     UpdateGuildInfo, UpdateMemberInfo, UpdateChannelList, CollectionCreate,
     UserCreate, UserResponse
 )
 from services.queryLangchain import fetchGptResponse
-from services.nlpTools import TextProcessor
 from databases.chroma.crudChroma import CRUD
 from databases.chroma.modelsChroma import (
     generate_embedding, ChatHistory, GuildInfo, ChannelInfo, MemberInfoChannel, ChannelList
@@ -181,7 +179,6 @@ async def setup_routes(routes: dict = Body(...)):
 @app.post('/resource_query', dependencies=[Depends(require_roles(*QUERY_ROLES))]) #, response_model=QueryResponse
 async def resource_query(request: QueryRequest):
     try:
-        # response = await process_query(crud, request)
         logging.info("Attempting to do resource query")
         response = await semantic_router.process_query(request)
         # handle router errors returned as dicts
@@ -470,25 +467,6 @@ async def create_users_batch(users_data: List[UserCreate], db: Any = Depends(get
         processed.append(user)
     return processed
     
-# @app.post('/upload_materials')
-# async def upload_course_materials(collection_name: str):
-#     try:
-#         collection = await crud.create_collection(collection_name)
-#         # data = await crud.save_pdfs(file_path, collection_name)
-
-#         data =  
-
-#         # save the data to the database in chunks of ten documents
-#         chunk_size = 10
-#         for i in range(0, len(data), chunk_size):
-#             await crud.save_to_db(data[i:i+chunk_size])
-
-#         return {"message": "PDFs loaded successfully."}
-    
-#     except Exception as e:
-#         logging.error(f"app.py: Error with loading PDFs: {e}")
-#         return {"message": "Failed to load PDFs."}
-
 async def _upload_one_pdf(file: UploadFile, collection_name: str, user: str) -> dict:
     """Chunk, embed and save one PDF. Returns its per-file result."""
     result = {"filename": file.filename, "status": "failed", "chunks": 0, "error": None}

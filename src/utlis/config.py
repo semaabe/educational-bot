@@ -8,7 +8,6 @@ DISCORD_TOKEN = os.getenv("DISCORD_TOKEN")
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 DB_PATH = os.getenv("DB_PATH")
 PROFANITY_THRESHOLD = float(os.getenv("PROFANITY_THRESHOLD","0.7"))
-DISTANCE_THRESHOLD = float(os.getenv("DISTANCE_THRESHOLD","0.25"))
 
 POSTGRES_USER = os.getenv("POSTGRES_USER", "postgres")
 POSTGRES_PASSWORD = os.getenv("POSTGRES_PASSWORD")
@@ -39,9 +38,3 @@ def require_discord_token() -> str:
     if not DISCORD_TOKEN:
         raise RuntimeError("DISCORD_TOKEN is required to start the Discord bot")
     return DISCORD_TOKEN
-
-
-def require_db_path() -> str:
-    if not DB_PATH:
-        raise RuntimeError("DB_PATH is required for database operations")
-    return DB_PATH

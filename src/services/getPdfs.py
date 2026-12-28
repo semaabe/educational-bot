@@ -1,14 +1,12 @@
 import requests, os, asyncio, logging, csv
 from pyppeteer import launch
 from bs4 import BeautifulSoup
-from concurrent.futures import ThreadPoolExecutor, as_completed
 
 
 # Set up logging
 logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
 
 PDF_FOLDER = os.getenv('PDF_OUTPUT_DIR', '/app/pdfs')
-PPTX_FOLDER = '/app/pptx_files'
 URL_FILENAME = 'hyperlinks.csv'
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
 HYPERLINKS_FILE = os.path.join(CURRENT_DIR, URL_FILENAME)
@@ -71,41 +69,6 @@ def download_file(url, folder):
         logging.error(f"Failed to download {url}: {e}")
         return None
 
-def convert_pptx_to_pdf(pptx_path, pdf_path):
-    # aspose.slides is an optional dependency (not in requirements.txt), so
-    # import it lazily and fail with a clear message when it is missing.
-    try:
-        from aspose.slides import Presentation
-        from aspose.slides.export import SaveFormat
-    except ImportError:
-        logging.error("aspose.slides is not installed; cannot convert PPTX files to PDF")
-        return
-
-    try:
-        if not os.path.exists(pptx_path):
-            logging.error(f"File not found: {pptx_path}")
-            return
-
-        # Load the presentation
-        with Presentation(pptx_path) as presentation:
-            # Save as PDF
-            presentation.save(pdf_path, SaveFormat.PDF)
-            logging.info(f"Converted {pptx_path} to {pdf_path}")
-
-    except Exception as e:
-        logging.error(f"Failed to convert {pptx_path} to PDF: {e}")
-
-def convert_all_pptx_in_folder(PPTX_FOLDER, PDF_FOLDER):
-    if not os.path.exists(PDF_FOLDER):
-        os.makedirs(PDF_FOLDER)
-
-    for filename in os.listdir(PPTX_FOLDER):
-        if filename.endswith('.pptx'):
-            pptx_path = os.path.join(PPTX_FOLDER, filename)
-            pdf_filename = filename.replace('.pptx', '.pdf')
-            pdf_path = os.path.join(PDF_FOLDER, pdf_filename)
-            convert_pptx_to_pdf(pptx_path, pdf_path)
-
 async def convert_webpage_as_pdf(url, pdf_path):
     try:
         browser = await launch(headless=True, args=['--no-sandbox', '--disable-setuid-sandbox'])
@@ -117,11 +80,6 @@ async def convert_webpage_as_pdf(url, pdf_path):
 
     except Exception as e:
         logging.error(f"Failed to convert {url} to PDF: {e}")
-
-def create_folders(*folders):
-    for folder in folders:
-        if not os.path.exists(folder):
-            os.makedirs(folder)
 
 # ---------------------------- Other helper functions ----------------------------
 
@@ -148,9 +106,6 @@ def match_filenames_to_urls(filenames, urls_with_texts):
 # ---------------------------- Main function ----------------------------
 
 def main():
-    # url = 'https://manual.eg.poly.edu/index.php/Main_Page'
-    # base_link = 'https://manual.eg.poly.edu'
-
     url = 'https://engineering.nyu.edu/academics/departments/computer-science-and-engineering'
     base_link = 'https://engineering.nyu.edu/'
 
@@ -167,15 +122,6 @@ def main():
     
     print(f"[getPdfs] Found {len(hyperlinks)} hyperlinks (capped at 10)")
     logging.info(f"getPdfs: Found {len(hyperlinks)} hyperlinks to process")
-
-    # create_folders(PPTX_FOLDER, PDF_FOLDER, PDF_FOLDER)
-
-    # # get the hyperlinks that are pptx and download them
-    # pptx_links = [link[0] for link in hyperlinks if link[0].endswith('.pptx')]
-    # for link in pptx_links:
-    #     download_file(link, PPTX_FOLDER)
-
-    # convert_all_pptx_in_folder(PPTX_FOLDER, PDF_FOLDER)
 
     # # get the hyperlinks that are pdf and download them
     pdf_links = [link[0] for link in hyperlinks if link[0].endswith('.pdf')]

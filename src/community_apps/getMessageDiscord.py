@@ -1,16 +1,13 @@
-import json, os, discord, logging, httpx, time, asyncio
-from discord.ext import commands
+import discord, logging, httpx, asyncio
 from discord import app_commands
-from profanity_check import predict, predict_prob
 
-from utlis.config import require_discord_token, PROFANITY_THRESHOLD
+from utlis.config import PROFANITY_THRESHOLD
 from backend.auth import auth_headers
 from community_apps.discordHelper import (
     send_to_app, update_message, get_channels_and_messages, message_filter, available_commands,
     store_guild_info, store_channel_info, store_member_info, store_channel_list, get_parameters,
     profanity_checker, get_from_app
 )
-from backend.modelsPydantic import Message, UpdateChatHistory
 from router.utterances import UTTERANCES
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -525,21 +522,3 @@ class DiscordBot:
             await send_in_chunks(interaction.followup, combined_result)
         else:
             await interaction.followup.send("Failed to get response from LLM.")
-
-    async def process_pdf(self, interaction):
-        pdf_attachments = [
-            a for a in interaction.attachments
-            if a.content_type == "application/pdf" or a.filename.endswith(".pdf")
-        ]
-        if not pdf_attachments:
-            await interaction.response.send_message("Please attach a PDF file to upload.")
-            return []
-
-        return pdf_attachments
-
-
-
-
-
-        
- 
