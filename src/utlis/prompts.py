@@ -44,27 +44,32 @@ You have presented a clear argument, but could strengthen it with more diverse e
 
 '''
 
-# What GPT must reply when the course materials do not cover the question
-NOT_ANSWERED = "The available documents do not fully answer this query."
+# The reply when the course materials say nothing about the question. GPT is told
+# to use these exact words, so the backend can tell a refusal from an answer.
+NO_MATERIAL_ANSWER = "I could not find anything about that in the course materials."
 
-EXPERT_INSTRUCTION = """
-    You are an expert assistant answering questions using the provided context.
+EXPERT_INSTRUCTION = f"""
+    You are a course assistant answering a student's question from excerpts of the course materials.
 
-    Context:
-    {relevant_documents}
+    Excerpts (each starts with the file it comes from):
+    {{relevant_documents}}
 
-    User Query:
-    {query}
+    Course: {{question_type}}
 
-    Question Type:
-    {question_type}
+    Student's question:
+    {{query}}
 
     Guidelines:
-    - Only use the provided context to answer the query.
-    - Tailor your response to the question type (e.g., explanation, step-by-step guide, summary, etc.).
-    - If the context lacks enough information, respond with exactly: "The available documents do not fully answer this query."
-
-    Provide the best possible answer below:
+    - Use only the excerpts. Never add facts, names or dates that are not in them.
+    - The excerpts are a small part of the course materials. If they answer the question only in part,
+      give what they do say, then add one short sentence on what may be missing.
+      This applies to broad questions about the course too: if asked for every assignment, or what is due,
+      describe the ones you can see.
+    - If the student names something specific, such as an assignment number, do not answer about a different one
+      as if it were the same.
+    - The student cannot see the excerpts, so call them "the course materials".
+    - Reply with exactly "{NO_MATERIAL_ANSWER}" and nothing else only when the excerpts say nothing that answers
+      the question. Being on a similar topic is not enough.
 """
 
 

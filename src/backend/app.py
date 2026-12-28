@@ -27,7 +27,7 @@ from databases.chroma.modelsChroma import (
     generate_embedding, ChatHistory, GuildInfo, ChannelInfo, MemberInfoChannel, ChannelList
 )
 from databases.postgres.crudPostgres import PostgresCRUD
-from utlis.prompts import PROMPTS, NOT_ANSWERED
+from utlis.prompts import PROMPTS, NO_MATERIAL_ANSWER
 from backend.auth import (
     require_roles, AuthenticatedUser, ADMIN_ROLES, CONTENT_ROLES, QUERY_ROLES
 )
@@ -36,7 +36,6 @@ from backend.middleware.role_middleware import RoleMiddleware
 
 sys.path.append(os.path.join(os.path.dirname(__file__), 'src'))
 
-NO_MATERIAL_ANSWER = "I couldn't find anything about that in the course materials."
 WEBSITE_MATERIALS_DESCRIPTION = "Course materials from the course website"
 
 
@@ -232,7 +231,7 @@ async def resource_query(request: QueryRequest):
                     query, PROMPTS['expert_instruction'], combined_data
                 )        
         logging.info(f"Answer: {answer}")
-        if NOT_ANSWERED in answer:
+        if answer.strip(' "').startswith(NO_MATERIAL_ANSWER):
             # The files did not answer it, so they are not its sources
             sources = []
         return {'answer': answer, 'sources': sources}

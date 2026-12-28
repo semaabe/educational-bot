@@ -9,10 +9,9 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from backend import app as app_module
 from community_apps import getMessageDiscord
 from router import utterances
-from utlis.prompts import NOT_ANSWERED
+from utlis.prompts import NO_MATERIAL_ANSWER
 
 CALCULUS = ["How do I find the derivative of a function?", "Can you explain the chain rule?"]
 NARUTO = ["Who are the members of Team 7 in Naruto?", "What are the tailed beasts in Naruto?"]
@@ -46,7 +45,7 @@ def test_gpt_is_not_asked_without_material(client, router, llm, routes):
     router._setup_routes(routes)
     response = client.post("/resource_query", json=QUERY)
     assert response.status_code == 200
-    assert response.json() == {"answer": app_module.NO_MATERIAL_ANSWER, "sources": []}
+    assert response.json() == {"answer": NO_MATERIAL_ANSWER, "sources": []}
     llm.invoke.assert_not_called()
 
 
@@ -60,15 +59,25 @@ def test_question_matching_no_route_searches_every_course(client, router, llm, c
 def test_unmatched_question_does_not_search_chat_history(client, router, llm, crud):
     crud.client.create_collection("chat_history_2").add(
         ids=["1"], documents=["private message"], embeddings=[[1.0, 1.0, 2.0]])
-    assert client.post("/resource_query", json=QUERY).json()["answer"] == app_module.NO_MATERIAL_ANSWER
+    assert client.post("/resource_query", json=QUERY).json()["answer"] == NO_MATERIAL_ANSWER
     llm.invoke.assert_not_called()
 
 
 def test_no_sources_when_the_files_do_not_answer(client, router, llm, pdf_text):
     router._setup_routes({"Calculus": CALCULUS})
     upload(client)
-    llm.invoke.return_value.content = NOT_ANSWERED
-    assert client.post("/resource_query", json=QUERY).json() == {"answer": NOT_ANSWERED, "sources": []}
+    llm.invoke.return_value.content = NO_MATERIAL_ANSWER
+    assert client.post("/resource_query", json=QUERY).json() == {"answer": NO_MATERIAL_ANSWER, "sources": []}
+
+
+def test_gpt_gets_the_files_the_question_and_the_refusal_wording(client, router, llm, pdf_text):
+    router._setup_routes({"Calculus": CALCULUS})
+    upload(client)
+    client.post("/resource_query", json=QUERY)
+    prompt = llm.invoke.call_args.args[0][0][1]
+    for expected in ("[File: week1.pdf]", "The power rule.", QUERY["query"], NO_MATERIAL_ANSWER):
+        assert expected in prompt
+    assert "{" not in prompt
 
 
 def test_failed_search_is_an_error_not_missing_material(client, router, crud, monkeypatch):
@@ -157,7 +166,7 @@ def test_deleted_course_stops_matching(client, router, llm, pdf_text):
     router._setup_routes({"Calculus": CALCULUS})
     upload(client)
     assert client.delete("/collections/Calculus").status_code == 200
-    assert client.post("/resource_query", json=QUERY).json()["answer"] == app_module.NO_MATERIAL_ANSWER
+    assert client.post("/resource_query", json=QUERY).json()["answer"] == NO_MATERIAL_ANSWER
 
 
 @pytest.mark.parametrize("reply, routed", [
