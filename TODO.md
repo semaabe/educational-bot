@@ -46,3 +46,7 @@ Build on the baseline once it is trusted.
 - Grading help against a rubric
 - Channel summaries
 - A view for professors of what students ask about most
+
+## 8. Slack
+Offer the same bot to courses that use Slack.
+- Share the Discord bot's question and upload code instead of copying it

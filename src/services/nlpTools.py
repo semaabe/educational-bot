@@ -19,7 +19,6 @@ else:
 
 # Download necessary NLTK data
 nltk.download('stopwords')
-nltk.download('punkt')
 nltk.download('wordnet')
 
 class TextProcessor:
@@ -31,8 +30,9 @@ class TextProcessor:
 
     # --------- Preprocessing Functions --------- #
     def preprocess_text(self, text):
-        # Tokenization
-        tokens = word_tokenize(text)
+        # Tokenization. Only words are needed, so sentences are not split first,
+        # which would require NLTK's punkt_tab data.
+        tokens = word_tokenize(text, preserve_line=True)
 
         # Remove Noise
         cleaned_tokens = [re.sub(r'[^\w\s]', '', token) for token in tokens]
@@ -88,7 +88,11 @@ class TextProcessor:
     # ---------- Extracting Keywords ---------- #
     def extract_keywords(self, documents, top_n=10):
         vectorizer = TfidfVectorizer(max_df=0.85, stop_words='english')
-        tfidf_matrix = vectorizer.fit_transform(documents)
+        try:
+            tfidf_matrix = vectorizer.fit_transform(documents)
+        except ValueError:
+            # Raised when there are too few messages, or only stop words
+            return []
         feature_names = vectorizer.get_feature_names_out()
         tfidf_scores = tfidf_matrix.sum(axis=0).A1
         tfidf_scores = zip(feature_names, tfidf_scores)

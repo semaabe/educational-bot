@@ -2,6 +2,7 @@
 import chromadb, uuid, os, urllib.parse, asyncio, logging, time
 
 
+from chromadb.errors import InvalidCollectionException
 from utlis.config import DB_PATH
 from databases.chroma.modelsChroma import generate_embedding
 from services.getPdfs import read_hyperlinks, match_filenames_to_urls, HYPERLINKS_FILE
@@ -34,6 +35,13 @@ class CRUD():
     def __init__(self):
         self.client = chromadb.PersistentClient(path = DB_PATH)
         
+    async def _find_collection(self, name):
+        """The collection, or None if there is none. Unlike get_or_create, reading never adds one."""
+        try:
+            return await asyncio.to_thread(self.client.get_collection, str(name))
+        except InvalidCollectionException:
+            return None
+
     async def save_to_db(self, data):
         for item in data:
             collection_name, document, embedding, metadata = (
@@ -75,8 +83,9 @@ class CRUD():
             # Generate the embedding for the query
             print(f"Retrieving documents for the collection: {collection_name}")
 
-            # Get or create the collection if it doesn't exist
-            collection = await asyncio.to_thread(self.client.get_or_create_collection, collection_name)
+            collection = await self._find_collection(collection_name)
+            if collection is None:
+                return {"ids": [[]], "documents": [[]], "metadatas": [[]], "distances": [[]]}
             print(f"Collection retrieved: {collection}")
 
             # Query the collection
@@ -99,7 +108,9 @@ class CRUD():
         ids = [str(id) for id in ids]
         start = time.perf_counter()
         try:
-            collection = await asyncio.to_thread(self.client.get_or_create_collection, collection_name)
+            collection = await self._find_collection(collection_name)
+            if collection is None:
+                return {"ids": [], "documents": [], "metadatas": []}
             results = await asyncio.to_thread(
                 collection.get,
                 ids=ids,
@@ -109,8 +120,8 @@ class CRUD():
             return results
 
         except Exception as e:
-            print(f"Error with retrieving data by id: {e}")
-            return []
+            logging.error(f"Error with retrieving data by id in {collection_name}: {e}")
+            raise
 
     async def get_all_documents(self, collection_name):
         start = time.perf_counter()
@@ -260,10 +271,12 @@ class CRUD():
                 "created_at": metadata.get("created_at"),
                 "sample_documents": sample_docs  # Add this line
             }
-            
-        except Exception as e:
-            print(f"Error getting collection info for '{name}': {e}")
+
+        except InvalidCollectionException:
             return {"error": f"Collection '{name}' not found"}
+        except Exception as e:
+            logging.error(f"Error getting collection info for '{name}': {e}")
+            raise
 
     # Collection Management Methods
     async def create_collection(self, name: str, description: str = None, metadata = None):
@@ -294,19 +307,26 @@ class CRUD():
     async def delete_collection(self, name: str):
         """Deletes a collection"""
         try:
-            try:
-                collection = self.client.get_collection(name)
-                if collection:
-                    self.client.delete_collection(name)
-                    print(f"Collection '{name}' deleted successfully")
-                    return {"message": f"Collection '{name}' deleted successfully"}
-            except Exception as e:
-                return {"error": f"Collection '{name}' not found"}
-                
+            await asyncio.to_thread(self.client.get_collection, name)
+            await asyncio.to_thread(self.client.delete_collection, name)
+        except InvalidCollectionException:
+            return {"error": f"Collection '{name}' not found"}
         except Exception as e:
-            print(f"Error deleting collection '{name}': {e}")
-            return {"error": str(e)}
-    
+            logging.error(f"Error deleting collection '{name}': {e}")
+            raise
+        logging.info(f"Collection '{name}' deleted successfully")
+        return {"message": f"Collection '{name}' deleted successfully"}
+
+    async def describe_collection(self, name: str, description: str):
+        """Give a collection a description if it has none.
+
+        Questions are only matched to collections that have one.
+        """
+        collection = await asyncio.to_thread(self.client.get_collection, name)
+        metadata = collection.metadata or {}
+        if not metadata.get("description"):
+            await asyncio.to_thread(collection.modify, metadata={**metadata, "description": description})
+
     async def list_collections(self) -> list[dict]:
         """Return all collections with normalized metadata."""
         try:
@@ -334,6 +354,6 @@ class CRUD():
             return collection_list
 
         except Exception as e:
+            # An empty list would look like "no courses yet" to the caller.
             logging.exception("Error listing collections: %s", e)
-            return []
-        
+            raise

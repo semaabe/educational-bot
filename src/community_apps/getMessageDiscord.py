@@ -419,7 +419,14 @@ class DiscordBot:
 
         try:
             all_channels, all_messages = await get_channels_and_messages(guild, self.bot.user)
-            await update_message(all_messages, self.bot.user)
+            all_saved = await update_message(all_messages, self.bot.user)
+
+            async def save_info(info):
+                nonlocal all_saved
+                response = await send_to_app('update_info', info)
+                if response.status_code != 200:
+                    all_saved = False
+                    logging.error(f"Failed to save server information: {response.text}")
 
             logging.info(f"There are a total of {len(all_channels)} channels in {guild.name}")
             member_channels = {}
@@ -428,7 +435,7 @@ class DiscordBot:
             for channel in all_channels:
                 channel_messages = all_messages[channel.id]
                 channel_info = await store_channel_info(channel, guild.id, channel_messages)
-                await send_to_app('update_info', channel_info)
+                await save_info(channel_info)
 
                 total_messages += channel_info['number_of_messages']
                 score_sum += channel_info['profanity_score'] * channel_info['number_of_messages']
@@ -442,21 +449,23 @@ class DiscordBot:
 
                     if member_info:
                         member_channels[member].append(channel)
-                        await send_to_app('update_info', member_info)
+                        await save_info(member_info)
 
             await interaction.followup.send("Channel and member information updated.")
 
             for member, channels in member_channels.items():
                 logging.info(f"Updating channel list for {member.name}")
                 channel_list = await store_channel_list(member, guild, channels)
-                await send_to_app('update_info', channel_list)
+                await save_info(channel_list)
 
             average_score = score_sum / total_messages if total_messages else 0
             guild_info = await store_guild_info(guild, average_score)
-            await send_to_app('update_info', guild_info)
+            await save_info(guild_info)
 
             logging.info("Guild information updated.")
             await interaction.followup.send("Guild information updated.")
+            if not all_saved:
+                await interaction.followup.send("Some messages or information could not be saved. Run /setup again to retry.")
 
         except Exception as e:
             logging.error(f"Error with updating server information: {e}")
@@ -521,4 +530,4 @@ class DiscordBot:
 
             await send_in_chunks(interaction.followup, combined_result)
         else:
-            await interaction.followup.send("Failed to get response from LLM.")
+            await interaction.followup.send("Something went wrong while answering. Please try again.")

@@ -8,76 +8,15 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from fastapi.testclient import TestClient
 
 from backend import app as app_module
-from backend import auth
 from community_apps import getMessageDiscord
-from databases.chroma import crudChroma
-from router.semanticRouter import SemanticRouter
 from router import utterances
-from services import queryLangchain
 from utlis.prompts import NOT_ANSWERED
 
 CALCULUS = ["How do I find the derivative of a function?", "Can you explain the chain rule?"]
 NARUTO = ["Who are the members of Team 7 in Naruto?", "What are the tailed beasts in Naruto?"]
 QUERY = {"query": "How do I find the derivative of a function?", "guild_id": 1, "channel_id": 2}
-
-
-async def fake_embedding(text, option="openai"):
-    return [float(len(text) % 7 + 1), 1.0, 2.0]
-
-
-@pytest.fixture
-def llm(monkeypatch):
-    client = Mock()
-    client.invoke.return_value = SimpleNamespace(content="Use the power rule.")
-    monkeypatch.setattr(queryLangchain, "create_llm", lambda: client)
-    return client
-
-
-@pytest.fixture
-def crud(monkeypatch, tmp_path):
-    monkeypatch.setattr(crudChroma, "DB_PATH", str(tmp_path / "chromadb"))
-    monkeypatch.setattr(crudChroma, "HYPERLINKS_FILE", str(tmp_path / "hyperlinks.csv"))
-    monkeypatch.setattr(crudChroma, "generate_embedding", fake_embedding)
-    monkeypatch.setattr(app_module, "generate_embedding", fake_embedding)
-    crud = crudChroma.CRUD()
-    monkeypatch.setattr(app_module, "crud", crud)
-    return crud
-
-
-@pytest.fixture(scope="module")
-def encoder():
-    return app_module.semantic_router.encoder
-
-
-@pytest.fixture
-def router(monkeypatch, crud, encoder):
-    monkeypatch.setattr("router.semanticRouter.LocalEncoder", lambda: encoder)
-    router = SemanticRouter(crud)
-    monkeypatch.setattr(app_module, "semantic_router", router)
-    return router
-
-
-@pytest.fixture
-def client(crud, router, llm):
-    test_client = TestClient(app_module.app)
-    test_client.headers.update(auth.auth_headers())
-    return test_client
-
-
-@pytest.fixture
-def pdf_text(monkeypatch):
-    """Text 'extracted' from every PDF; tests change it with pdf_text(...)."""
-    current = {"text": "The power rule. " * 200}
-
-    async def read(file):
-        return current["text"]
-
-    monkeypatch.setattr(app_module, "read_pdf_text", read)
-    monkeypatch.setattr(crudChroma, "extract_pdf_text", lambda path: current["text"])
-    return lambda text: current.update(text=text)
 
 
 def upload(client, filename="week1.pdf"):
@@ -134,7 +73,7 @@ def test_no_sources_when_the_files_do_not_answer(client, router, llm, pdf_text):
 
 def test_failed_search_is_an_error_not_missing_material(client, router, crud, monkeypatch):
     router._setup_routes({"Calculus": CALCULUS})
-    monkeypatch.setattr(crud, "client", Mock(get_or_create_collection=Mock(side_effect=RuntimeError("down"))))
+    monkeypatch.setattr(crud, "client", Mock(get_collection=Mock(side_effect=RuntimeError("down"))))
     assert client.post("/resource_query", json=QUERY).status_code == 500
 
 

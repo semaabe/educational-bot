@@ -28,10 +28,10 @@ something again. When you delete code, add a line.
 | 2026-04 | Bot-to-API handshake with sessions and heartbeats | `fastapi-health-and-auth-handshake` |
 | 2025-10 | Centroid routing: match a question to each collection's average embedding | Commit `22fbf43` |
 
-## Unused, not decided yet
+## Unused, kept for later
 
 Still in the code, but nothing calls it.
 
-| What | Where |
-|---|---|
-| Slack bot | `getMessageSlack.py` |
+| What | Where | Why |
+|---|---|---|
+| Slack bot | `getMessageSlack.py` | Future expansion, see [TODO.md](TODO.md) |
