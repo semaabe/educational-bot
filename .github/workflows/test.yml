@@ -9,20 +9,6 @@ jobs:
   test:
     runs-on: ubuntu-latest
 
-    services:
-      postgres:
-        image: postgres:15
-        env:
-          POSTGRES_USER: ${{ secrets.POSTGRES_USER }}
-          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
-          POSTGRES_DB: ${{ secrets.POSTGRES_DB }}
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd="pg_isready -U ${{ secrets.POSTGRES_USER }}"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=5
     steps:
       - uses: actions/checkout@v3
 
@@ -43,11 +29,10 @@ jobs:
       - name: Style report (non-blocking)
         run: flake8 src/ --select=E,W,F --exit-zero --statistics --count
 
-      - name: Run postgres tests
+      # Postgres tests run in push_pull.yml. Nothing here calls OpenAI or Discord.
+      - name: Run app tests
         env:
-          POSTGRES_USER: ${{secrets.POSTGRES_USER }}
-          POSTGRES_PASSWORD: ${{secrets.POSTGRES_PASSWORD }}
-          POSTGRES_DB: ${{secrets.POSTGRES_DB }}
-          POSTGRES_HOST: localhost
-          POSTGRES_PORT: 5432
-        run: pytest src/databases/postgres/crud_test.py -v
+          OPENAI_API_KEY: not-a-real-key
+          DB_PATH: ${{ runner.temp }}/chromadb
+          DATA_DIR: ${{ runner.temp }}/data
+        run: pytest src --ignore=src/databases/postgres/workflow_test.py -v

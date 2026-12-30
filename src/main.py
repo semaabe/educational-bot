@@ -1,4 +1,4 @@
-import asyncio, uvicorn, sys, os, discord, subprocess
+import asyncio, uvicorn, sys, os, discord
 from discord.ext import commands
 from community_apps.getMessageDiscord import DiscordBot
 from backend.app import app as fastapi_app
@@ -8,10 +8,7 @@ from utlis.config import require_discord_token
 from backend.auth import auth_headers
 import httpx
 import logging
-from router.utterances import UTTERANCES
-
-# temp
-from databases.chroma.crudChroma import CRUD
+from router.utterances import UTTERANCES, create_utterances
 
 sys.path.append(os.path.join(os.path.dirname(__file__), 'src'))
 
@@ -104,7 +101,14 @@ async def main():
 
         if not name or not description:
             continue
-        utterances = await UTTERANCES.get(name) or []
+        utterances = await UTTERANCES.get(name)
+        if not utterances:
+            # Generation failed when the collection was created, so try again
+            try:
+                await create_utterances(name, description)
+            except Exception as e:
+                logging.error(f"Could not generate utterances for '{name}': {e}")
+            utterances = await UTTERANCES.get(name) or []
         await routes.set(name, utterances)
 
     # Send the routes map to backend to set up semantic router
@@ -134,16 +138,6 @@ if __name__ == "__main__":
 
     except KeyboardInterrupt:
         print("Shutting down...")
-
-
-# async def load_pdfs():
-#     # print current working directory
-#     crud = CRUD()
-#     await crud.save_pdfs("./src/services/pdf_files", "course_materials")
-
-
-# if __name__ == "__main__":
-#     asyncio.run(load_pdfs())
 
 
 '''

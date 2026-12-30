@@ -1,6 +1,6 @@
 # app.py
 
-import httpx, uvicorn, chromadb, time, asyncio
+import uvicorn, time, asyncio
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Body, Depends
 from fastapi.responses import JSONResponse
 from typing import Union, List, Any
@@ -14,22 +14,20 @@ import os
 import logging
 import subprocess
 
-# from router.semanticRouter import process_query
 from router.semanticRouter import create_router
 from router.utterances import create_utterances, UTTERANCES
 from backend.modelsPydantic import (
-    QueryResponse, QueryRequest, UpdateChannelInfo, UpdateChatHistory, 
+    QueryRequest, UpdateChannelInfo, UpdateChatHistory,
     UpdateGuildInfo, UpdateMemberInfo, UpdateChannelList, CollectionCreate,
     UserCreate, UserResponse
 )
 from services.queryLangchain import fetchGptResponse
-from services.nlpTools import TextProcessor
 from databases.chroma.crudChroma import CRUD
 from databases.chroma.modelsChroma import (
     generate_embedding, ChatHistory, GuildInfo, ChannelInfo, MemberInfoChannel, ChannelList
 )
 from databases.postgres.crudPostgres import PostgresCRUD
-from utlis.prompts import PROMPTS
+from utlis.prompts import PROMPTS, NO_MATERIAL_ANSWER
 from backend.auth import (
     require_roles, AuthenticatedUser, ADMIN_ROLES, CONTENT_ROLES, QUERY_ROLES
 )
@@ -37,6 +35,8 @@ from backend.middleware.role_middleware import RoleMiddleware
 
 
 sys.path.append(os.path.join(os.path.dirname(__file__), 'src'))
+
+WEBSITE_MATERIALS_DESCRIPTION = "Course materials from the course website"
 
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -167,7 +167,7 @@ async def channel_query(request: QueryRequest):
 async def setup_routes(routes: dict = Body(...)):
     try:
         logging.info("Attempting to setup routes\n")
-        response = semantic_router._setup_routes(routes)
+        response = await asyncio.to_thread(semantic_router._setup_routes, routes)
 
         if response is None:
             raise ValueError("Could not setup routes - endpoint call")
@@ -179,7 +179,6 @@ async def setup_routes(routes: dict = Body(...)):
 @app.post('/resource_query', dependencies=[Depends(require_roles(*QUERY_ROLES))]) #, response_model=QueryResponse
 async def resource_query(request: QueryRequest):
     try:
-        # response = await process_query(crud, request)
         logging.info("Attempting to do resource query")
         response = await semantic_router.process_query(request)
         # handle router errors returned as dicts
@@ -190,41 +189,55 @@ async def resource_query(request: QueryRequest):
                 raise HTTPException(status_code=503, detail=response.get('error'))
             raise HTTPException(status_code=500, detail=response.get('error'))
 
-        # should generate a response based on this
+        # A general question ("What assignments are there?") often resembles none
+        # of a course's example questions, so without a match every course is searched.
+        if response is not None and response.name is not None:
+            collection_names = [response.name]
+        else:
+            collection_names = [
+                c["name"] for c in await crud.list_collections()
+                if c["description"] and c["name"] != "grading_expert"
+            ]
 
-        if response is None:
-            raise ValueError("Process_query returned none")
-    
-        # Limit the documents sent to the LLM by doing a similarity search
         query = request.query
-        query_embedding = await generate_embedding(query)
-        similar = await crud.get_data_by_similarity(response.name, query_embedding, top_k=3)
+        matches = []
+        if collection_names:
+            query_embedding = await generate_embedding(query)
+            matches = await crud.search_collections(collection_names, query_embedding, top_k=5)
 
-        # Chroma returns documents as a list-of-lists for batched queries; extract the first list
-        relevant_documents = []
-        try:
-            docs = similar.get('documents', [])
-            if isinstance(docs, list) and len(docs) > 0:
-                relevant_documents = docs[0]
-        except Exception as e:
-            relevant_documents = []
-            logging.info(f'Unable to pull relevant documents: {e}')
+        # Without material there is nothing to answer from, so GPT is not asked
+        if not matches:
+            return {'answer': NO_MATERIAL_ANSWER, 'sources': []}
 
-        logging.info(f"Relevant documents (top_k=3): {relevant_documents}")
+        # The filename tells GPT which passages belong together and what they are from
+        relevant_documents = [
+            f"[File: {(metadata or {}).get('source', 'unknown')}]\n{document}" for document, metadata in matches
+        ]
+        # Files the answer was given, best match first, without repeats
+        sources = list(dict.fromkeys(
+            metadata["source"] for _, metadata in matches if metadata and metadata.get("source")
+        ))
+
+        logging.info(f"Relevant documents: {relevant_documents}")
 
         # combine the relevant messages and channel info
         combined_data = {
             "relevant_documents": relevant_documents,
             "query": query,
-            "question_type": getattr(response, 'name', str(response))
+            "question_type": ", ".join(collection_names)
         }
 
         answer = await fetchGptResponse(
                     query, PROMPTS['expert_instruction'], combined_data
                 )        
         logging.info(f"Answer: {answer}")
-        return {'answer': answer}
+        if answer.strip(' "').startswith(NO_MATERIAL_ANSWER):
+            # The files did not answer it, so they are not its sources
+            sources = []
+        return {'answer': answer, 'sources': sources}
 
+    except HTTPException:
+        raise
     except Exception as e:
         logging.error(f"Error with course material related question: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -253,7 +266,8 @@ async def update_chat_history(request: UpdateChatHistory):
                 document, embedding = await chat_info.to_document()
             except Exception as e:
                 logging.error(f"Error with updating chat history: {e}")
-            
+                continue
+
             chat_history.append({
                 "collection_name": f"chat_history_{message_info.get('channel_id')}",
                 "document": document,
@@ -265,6 +279,11 @@ async def update_chat_history(request: UpdateChatHistory):
         await crud.save_to_db(chat_history)
     except Exception as e:
         logging.error(f"Error with saving chat history: {e}")
+        raise HTTPException(status_code=500, detail="Chat history could not be saved")
+
+    failed = total_messages - len(chat_history)
+    if failed:
+        raise HTTPException(status_code=500, detail=f"{failed} of {total_messages} messages could not be saved")
 
     logging.info(f"Update complete, {total_messages} messages from {len(all_messages)} channels are loaded to the database.")
     return {"status": "Update complete"}
@@ -298,9 +317,28 @@ async def update_info(request: Union[UpdateGuildInfo, UpdateChannelInfo, UpdateM
 
     except Exception as e:
         logging.error(f"Error with updating guild info: {e}")
+        raise HTTPException(status_code=500, detail="Server information could not be saved")
 
     logging.info(f"Info updated for {collection_name}")
     return {"status": "Update complete"}
+
+async def _route_collection(name: str, description: str) -> bool:
+    """Send questions that match `description` to this collection. False if GPT gave no examples."""
+    # generate utterances based on the description
+    try:
+        logging.info("attempting to create utterances")
+        await create_utterances(name, description)
+    except Exception as e:
+        logging.error(f"Failed to generate utterances for collection '{name}': {e}")
+
+    new_utterances = await UTTERANCES.get(name)
+
+    if new_utterances:
+        await asyncio.to_thread(semantic_router.add_route, name=name, utterances=new_utterances)
+    else:
+        logging.warning(f"No utterances found for collection '{name}', route not added.")
+
+    return bool(new_utterances)
 
 @app.post('/collections', dependencies=[Depends(require_roles(*CONTENT_ROLES))])
 async def create_collection(payload: CollectionCreate):
@@ -331,32 +369,20 @@ async def create_collection(payload: CollectionCreate):
         logging.error(f"Failed to create collection '{name}': {e}")
         raise HTTPException(status_code=400, detail=f"Failed to create collection: {e}")
 
-    # generate utterances based on the description
-    query = f"Collection name: {name}\nCategory description: {description}"
-    try:
-        logging.info("attempting to create utterances")
-        await create_utterances(query)
-    except Exception as e:
-        logging.error(f"Failed to generate utterances for collection '{name}': {e}")
-    
-    new_utterances = await UTTERANCES.get(name)
-
-    if new_utterances:
-        semantic_router.add_route(name=name, utterances=new_utterances)
-    else:
-        logging.warning(f"No utterances found for collection '{name}', route not added.")
+    routed = await _route_collection(name, description)
 
     info = await crud.get_collection_info(name)
     if isinstance(info, dict) and info.get("error"):
         raise HTTPException(status_code=404, detail=info["error"])
+    info["routed"] = routed
     return info
 
 @app.get('/collections', dependencies=[Depends(require_roles(*QUERY_ROLES))])
 async def list_collections():
-    result = await crud.list_collections()
-    if isinstance(result, dict) and result.get("error"):
-        raise HTTPException(status_code=500, detail=result["error"])
-    return result
+    try:
+        return await crud.list_collections()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to list collections: {e}")
 
 @app.get('/collections/{name}', dependencies=[Depends(require_roles(*QUERY_ROLES))])
 async def get_collection(name: str):
@@ -370,6 +396,8 @@ async def delete_collection(name: str):
     result = await crud.delete_collection(name)
     if isinstance(result, dict) and result.get("error"):
         raise HTTPException(status_code=404, detail=result["error"])
+    # Otherwise questions keep matching a course that is gone
+    await asyncio.to_thread(semantic_router.remove_route, name)
     return result
 
 @app.post('/load_course_materials', dependencies=[Depends(require_roles(*CONTENT_ROLES))])
@@ -378,24 +406,25 @@ async def load_course_materials():
     logging.info(f"load_course_materials: Using PDF_OUTPUT_DIR={file_path}")
     collection_name = "course_materials"
     try:
-        data = await crud.save_pdfs(file_path, collection_name) 
-
-        # Check if data is None or empty
-        if not data:
-            logging.warning(f"No PDF data returned from save_pdfs. Directory may be empty or not exist.")
-            return {"message": "No PDFs found to load.", "status": "warning"}
-
-        # save the data to the database in chunks of ten documents
-        chunk_size = 10
-        for i in range(0, len(data), chunk_size):
-            await crud.save_to_db(data[i:i+chunk_size])
-
-        logging.info(f"Successfully loaded {len(data)} PDF chunks into Chroma.")
-        return {"message": f"PDFs loaded successfully. {len(data)} chunks saved."}
-    
+        saved = await crud.save_pdfs(file_path, collection_name)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail=f"PDF folder not found: {file_path}")
     except Exception as e:
         logging.error(f"app.py: Error with loading PDFs: {e}")
-        return {"message": f"Failed to load PDFs: {str(e)}", "status": "error"}, 500
+        raise HTTPException(status_code=500, detail=f"Failed to load PDFs: {e}")
+
+    if not saved:
+        raise HTTPException(status_code=404, detail=f"No readable PDFs found in {file_path}")
+
+    # Without a description and a route, no question would ever reach these files
+    await crud.describe_collection(collection_name, WEBSITE_MATERIALS_DESCRIPTION)
+    if collection_name not in [route.name for route in semantic_router.routes]:
+        info = await crud.get_collection_info(collection_name)
+        await _route_collection(collection_name, info["description"])
+
+    chunks = sum(saved.values())
+    logging.info(f"Successfully loaded {len(saved)} PDFs ({chunks} chunks) into Chroma.")
+    return {"message": f"Loaded {len(saved)} PDF(s) as {chunks} chunks.", "files": saved}
 
 def _user_response(user):
     if not user or not user.get("success") or not user.get("data"):
@@ -457,25 +486,6 @@ async def create_users_batch(users_data: List[UserCreate], db: Any = Depends(get
         processed.append(user)
     return processed
     
-# @app.post('/upload_materials')
-# async def upload_course_materials(collection_name: str):
-#     try:
-#         collection = await crud.create_collection(collection_name)
-#         # data = await crud.save_pdfs(file_path, collection_name)
-
-#         data =  
-
-#         # save the data to the database in chunks of ten documents
-#         chunk_size = 10
-#         for i in range(0, len(data), chunk_size):
-#             await crud.save_to_db(data[i:i+chunk_size])
-
-#         return {"message": "PDFs loaded successfully."}
-    
-#     except Exception as e:
-#         logging.error(f"app.py: Error with loading PDFs: {e}")
-#         return {"message": "Failed to load PDFs."}
-
 async def _upload_one_pdf(file: UploadFile, collection_name: str, user: str) -> dict:
     """Chunk, embed and save one PDF. Returns its per-file result."""
     result = {"filename": file.filename, "status": "failed", "chunks": 0, "error": None}
@@ -484,7 +494,6 @@ async def _upload_one_pdf(file: UploadFile, collection_name: str, user: str) -> 
         result["error"] = "Invalid file type. Only PDFs are allowed."
         return result
 
-    saved_ids = []
     try:
         text = await read_pdf_text(file)
         data = await crud.save_pdfs_from_discord(user, collection_name, file.filename, text)
@@ -492,11 +501,8 @@ async def _upload_one_pdf(file: UploadFile, collection_name: str, user: str) -> 
             result["error"] = "No extractable text found in the PDF."
             return result
 
-        batch_size = 10
-        for i in range(0, len(data), batch_size):
-            batch = data[i:i + batch_size]
-            await crud.save_to_db(batch)
-            saved_ids.extend(item["metadata"]["id"] for item in batch)
+        # Uploading a file again replaces it instead of storing it twice
+        await crud.replace_file(collection_name, file.filename, data)
 
         result["status"] = "success"
         result["chunks"] = len(data)
@@ -504,11 +510,6 @@ async def _upload_one_pdf(file: UploadFile, collection_name: str, user: str) -> 
     except Exception as e:
         logging.error(f"app.py: Error with uploading {file.filename}: {e}")
         result["error"] = str(e)
-        # Don't leave a half-indexed file behind when it is reported as failed.
-        try:
-            await crud.delete_documents(collection_name, saved_ids)
-        except Exception as cleanup_error:
-            logging.error(f"app.py: Failed to roll back chunks of {file.filename}: {cleanup_error}")
     return result
 
 
@@ -594,6 +595,8 @@ async def grading_expert(file: UploadFile = File(...)):
         logging.info(f"Answer: {answer}")
         return {'answer': answer}
 
+    except HTTPException:
+        raise
     except Exception as e:
         logging.error(f"Error grading submission: {e}")
         raise HTTPException(status_code=500, detail=str(e))

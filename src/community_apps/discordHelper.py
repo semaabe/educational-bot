@@ -2,9 +2,6 @@ import sys, os, httpx, discord, logging
 sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
 import numpy as np 
 from profanity_check import predict_prob
-from databases.chroma.modelsChroma import (
-    GuildInfo, ChannelInfo, MemberInfoChannel
-)
 from services.nlpTools import TextProcessor
 from utlis.config import PROFANITY_THRESHOLD
 from backend.auth import auth_headers
@@ -39,6 +36,8 @@ async def get_from_app(route, params=None):
         )
 
 async def update_message(all_messages, bot_user, chunk_size=25):
+    """Save messages to chat history. Returns False if any could not be saved."""
+    all_saved = True
     for channel_id, messages in all_messages.items():
         for chunk in chunk_list(messages, chunk_size):
             converted_message = {channel_id: [Message(**msg) for msg in chunk]}
@@ -48,7 +47,9 @@ async def update_message(all_messages, bot_user, chunk_size=25):
             if response.status_code == 200:
                 logging.info(f"Chunk of messages updated to ChromaDB for channel {channel_id}")
             else:
-                logging.error(f"Failed to update chunk of messages to ChromaDB for channel {channel_id}")
+                all_saved = False
+                logging.error(f"Failed to update chunk of messages to ChromaDB for channel {channel_id}: {response.text}")
+    return all_saved
 
 async def get_parameters(interaction_data):
     content = interaction_data["content"]
@@ -161,8 +162,6 @@ async def profanity_checker(messages):
         contents.append(message)
 
     profanity_scores = predict_prob(contents) # numpy list
-    # total_score = sum(profanity_scores)
-    # average_score = total_score / len(messages) if messages else 0
 
     return profanity_scores
 
@@ -203,8 +202,8 @@ async def store_channel_info(channel, guild_id, messages):
         "channel_purpose": str(key_phrases_str), 
         "number_of_messages": len(messages),
         "number_of_members": len(set([msg.get('author_id') for msg in messages])),
-        "last_message_timestamp": messages[-1].get('timestamp') if messages else None,
-        "first_message_timestamp": messages[0].get('timestamp') if messages else None,
+        "last_message_timestamp": messages[-1].get('timestamp') if messages else "null",
+        "first_message_timestamp": messages[0].get('timestamp') if messages else "null",
         "profanity_score": average_score
     }
 

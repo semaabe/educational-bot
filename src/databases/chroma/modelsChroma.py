@@ -23,7 +23,8 @@ async def generate_embedding(text, option = "openai"):
     else:
         embedding_model = SentenceTransformerEmbeddings(model="all-MiniLM-L6-v2")
     
-    return embedding_model.embed_query(text)
+    # The bot and the API share one event loop, so a blocking call would freeze both
+    return await asyncio.to_thread(embedding_model.embed_query, text)
 
 '''
 1. Consider using text-embedding-3-large as an embedding alternative

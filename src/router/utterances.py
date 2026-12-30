@@ -1,9 +1,8 @@
 import sys, os, logging, ast
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '../..')))
 
-import asyncio
-from src.router.RouteMap import ThreadSafeMap
-from src.services.queryLangchain import fetchGptResponse
+from router.RouteMap import ThreadSafeMap
+from services.queryLangchain import fetchGptResponse
 import json
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -11,7 +10,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(
 # Import DATA_DIR lazily to avoid circular import issues
 def _get_utterances_path():
     """Get the path to utterances.json in the data directory."""
-    from src.utlis.config import DATA_DIR
+    from utlis.config import DATA_DIR
     return os.path.join(DATA_DIR, 'utterances.json')
 
 LLM_ROLE = """
@@ -91,15 +90,17 @@ async def load_persisted_utterances():
     except Exception as e:
         logging.error(f"Failed to load persisted utterances: {e}", exc_info=True)
 
-async def create_utterances(query):
+async def create_utterances(name, description):
+    """Generate, store and persist the example questions that route to a collection."""
+    query = f"Collection name: {name}\nCategory description: {description}"
     try:
         response = await fetchGptResponse(query=query, role=LLM_ROLE)
-        name, utterances_str = response.split('=', 1)
-        name = name.strip()
+        # Stored under the collection's own name, whatever GPT called the variable
+        _, utterances_str = response.split('=', 1)
         utterances_str = utterances_str.strip()
         # Parse the utterances string into a Python list
         utterances = ast.literal_eval(utterances_str)
-        if not isinstance(utterances, list):
+        if not isinstance(utterances, list) or not utterances:
             raise ValueError("Utterances is not a list after parsing.")
 
         logging.info(f"Successfully generated utterances for {name}: {utterances}")
@@ -117,12 +118,3 @@ async def create_utterances(query):
         logging.info(f"Updated utterances: {UTTERANCES}")
     except Exception as e:
         raise Exception(f"Error creating utterances: {e}")
-
-
-# Tests
-# ex = """
-# name: mentalSupportUtterances, description: Student expressions related to academic stress, burnout, lack of motivation, and requests for emotional or mental health support.
-# """
-# if __name__ == "__main__":
-#     # result = asyncio.run(create_utterances(ex))
-#     print(str(UTTERANCES))

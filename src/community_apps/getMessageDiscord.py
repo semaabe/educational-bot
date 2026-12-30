@@ -1,16 +1,13 @@
-import json, os, discord, logging, httpx, time, asyncio
-from discord.ext import commands
+import discord, logging, httpx, asyncio
 from discord import app_commands
-from profanity_check import predict, predict_prob
 
-from utlis.config import require_discord_token, PROFANITY_THRESHOLD
+from utlis.config import PROFANITY_THRESHOLD
 from backend.auth import auth_headers
 from community_apps.discordHelper import (
     send_to_app, update_message, get_channels_and_messages, message_filter, available_commands,
     store_guild_info, store_channel_info, store_member_info, store_channel_list, get_parameters,
     profanity_checker, get_from_app
 )
-from backend.modelsPydantic import Message, UpdateChatHistory
 from router.utterances import UTTERANCES
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -255,9 +252,9 @@ class DiscordBot:
             await interaction.response.send_message("Loading PDFs from the course website...")
             response = await send_to_app("load_course_materials", data={})
             if response.status_code == 200:
-                await interaction.followup.send("PDFs loaded successfully.")
+                await interaction.followup.send(response.json()["message"])
             else:
-                await interaction.followup.send("Failed to load PDFs.")
+                await interaction.followup.send(f"Failed to load PDFs: {response.text[:1500]}")
         
         @self.tree.command(name="upload", description="Upload PDFs to a collection")
         @app_commands.describe(
@@ -327,7 +324,10 @@ class DiscordBot:
             else:
                 logging.warning(f"No utterances found for collection {collection_name}")
             
-            await interaction.followup.send(f"Collection `{collection_name}` created successfully.")
+            reply = f"Collection `{collection_name}` created successfully."
+            if not response.json().get("routed"):
+                reply += "\nIts example questions could not be generated. Restart the bot to try again."
+            await interaction.followup.send(reply)
 
         @self.tree.command(name="get_collections", description="Retrieve all of the existing collections")
         async def get_collections(interaction: discord.Interaction):
@@ -335,8 +335,8 @@ class DiscordBot:
             response = await get_from_app('collections')
             if response and response.status_code == 200:
                 collections_data = response.json()
-                # If your backend returns {'collections': [...], 'total_count': ...}
-                collections = collections_data.get('collections', collections_data)
+                # The backend returns a plain list of collections
+                collections = collections_data
                 if isinstance(collections, list):
                     formatted = "\n".join(
                         [
@@ -348,7 +348,7 @@ class DiscordBot:
                     )
                 else:
                     formatted = str(collections)
-                await interaction.followup.send(f"**Collections:**\n{formatted}")
+                await send_in_chunks(interaction.followup, f"**Collections:**\n{formatted}")
             else:
                 await interaction.followup.send("Failed to retrieve collections.")
             
@@ -419,7 +419,14 @@ class DiscordBot:
 
         try:
             all_channels, all_messages = await get_channels_and_messages(guild, self.bot.user)
-            await update_message(all_messages, self.bot.user)
+            all_saved = await update_message(all_messages, self.bot.user)
+
+            async def save_info(info):
+                nonlocal all_saved
+                response = await send_to_app('update_info', info)
+                if response.status_code != 200:
+                    all_saved = False
+                    logging.error(f"Failed to save server information: {response.text}")
 
             logging.info(f"There are a total of {len(all_channels)} channels in {guild.name}")
             member_channels = {}
@@ -428,7 +435,7 @@ class DiscordBot:
             for channel in all_channels:
                 channel_messages = all_messages[channel.id]
                 channel_info = await store_channel_info(channel, guild.id, channel_messages)
-                await send_to_app('update_info', channel_info)
+                await save_info(channel_info)
 
                 total_messages += channel_info['number_of_messages']
                 score_sum += channel_info['profanity_score'] * channel_info['number_of_messages']
@@ -442,21 +449,23 @@ class DiscordBot:
 
                     if member_info:
                         member_channels[member].append(channel)
-                        await send_to_app('update_info', member_info)
+                        await save_info(member_info)
 
             await interaction.followup.send("Channel and member information updated.")
 
             for member, channels in member_channels.items():
                 logging.info(f"Updating channel list for {member.name}")
                 channel_list = await store_channel_list(member, guild, channels)
-                await send_to_app('update_info', channel_list)
+                await save_info(channel_list)
 
             average_score = score_sum / total_messages if total_messages else 0
             guild_info = await store_guild_info(guild, average_score)
-            await send_to_app('update_info', guild_info)
+            await save_info(guild_info)
 
             logging.info("Guild information updated.")
             await interaction.followup.send("Guild information updated.")
+            if not all_saved:
+                await interaction.followup.send("Some messages or information could not be saved. Run /setup again to retry.")
 
         except Exception as e:
             logging.error(f"Error with updating server information: {e}")
@@ -508,7 +517,7 @@ class DiscordBot:
             answer = response_json.get('answer', {})
             if isinstance(answer, str):
                 result = answer
-                sources = []
+                sources = response_json.get('sources', [])
             elif isinstance(answer, dict):
                 result = answer.get('result', 'No result found')
                 sources = answer.get('sources', [])
@@ -521,22 +530,4 @@ class DiscordBot:
 
             await send_in_chunks(interaction.followup, combined_result)
         else:
-            await interaction.followup.send("Failed to get response from LLM.")
-
-    async def process_pdf(self, interaction):
-        pdf_attachments = [
-            a for a in interaction.attachments
-            if a.content_type == "application/pdf" or a.filename.endswith(".pdf")
-        ]
-        if not pdf_attachments:
-            await interaction.response.send_message("Please attach a PDF file to upload.")
-            return []
-
-        return pdf_attachments
-
-
-
-
-
-        
- 
+            await interaction.followup.send("Something went wrong while answering. Please try again.")
